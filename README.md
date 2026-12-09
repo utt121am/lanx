@@ -8,7 +8,7 @@ Run LanX on your computers, connect devices over the LAN (or pair a phone by sca
 
 ## Features
 
-- **Zero external dependencies** — built entirely with the Python 3 standard library (`lanx.py`, `lanx_ui.py`, `lanx_qr.py`).
+- **Zero external dependencies** — built entirely with the Python 3 standard library (`lanx.py`, `lanx_core/`, `ui/`).
 - **Automatic LAN discovery** — devices on the same network discover each other automatically via UDP broadcast and multicast (`239.255.42.99:45231`).
 - **Connected mesh & visibility control** — upload files into **My library** as `private`, `public`, or shared with `selected` users.
 - **Custom download path & folder browser** — choose a custom destination folder and filename before saving any file, browse/create folders directly from the web UI, set a default download folder in **Settings**, or stream directly in the browser (ideal for phones).
@@ -33,7 +33,7 @@ Run LanX on your computers, connect devices over the LAN (or pair a phone by sca
 
 ## Quick Start
 
-Clone or download this repository (keep `lanx.py`, `lanx_ui.py`, and `lanx_qr.py` in the same folder) and run:
+Clone or download this repository (keep `lanx.py`, `lanx_core/`, and `ui/` in the same folder) and run:
 
 ```bash
 python3 lanx.py
@@ -103,13 +103,13 @@ You can also change the device name, passcode, and default download folder at an
 
 ## Architecture & How It Works
 
-1. **Discovery (`discovery_sender` / `discovery_receiver`)**: Every 2 seconds, each node broadcasts its `id`, `name`, `ip`, `port`, and a salted SHA-256 `auth` hash over UDP broadcast (`255.255.255.255` + subnet broadcast) and multicast (`239.255.42.99`). Peers expire from the nearby list after 7 seconds without a beacon.
-2. **Mesh Gossip (`gossip_loop`)**: Every 3 seconds, connected peers exchange known members, neighbor adjacency, deleted-file tombstones, and catalog entries visible to each peer.
+1. **Discovery (`discovery_sender` / `discovery_receiver`)**: Every 2 seconds, each node broadcasts its `id`, `name`, `port`, timestamp, nonce, and an HMAC-SHA256 signature derived from the PBKDF2 passcode key over UDP broadcast (`255.255.255.255` + subnet broadcast) and multicast (`239.255.42.99`). The passcode key itself is never sent on the wire, and peers expire from the nearby list after 7 seconds without a beacon.
+2. **Authenticated Handshake & Mesh Gossip (`gossip_loop`)**: Connecting peers perform an authenticated 2048-bit Diffie-Hellman key exchange (`/connection/request` and `/connection/accepted`) to derive a unique pairwise HMAC-SHA256 key. Every 3 seconds, connected peers exchange signed gossip with known members, neighbor adjacency, deleted-file tombstones, and catalog entries visible to each peer.
 3. **Chunked Parallel Transfer (`download_file`)**:
-   - Requests `/api/file-manifest` from the host peer.
+   - Requests `/api/file-manifest` from the host peer using pairwise HMAC-SHA256 request signing and replay protection.
    - Files `<= 1 MB` are fetched as a single chunk; larger files are split into up to 6 concurrent `/api/file-chunk` downloads.
    - Once all chunks finish, the full file SHA-256 is verified before moving it to the user-selected destination path.
-4. **QR Pairing**: `/api/qr` generates a single-use token (valid for 10 minutes) and renders a pure-Python SVG QR code (`lanx_qr.py`), pairing mobile browsers via `/api/qr-connect` and a `lanx_uid` cookie.
+4. **QR Pairing & Admin Access**: `/api/qr` generates a single-use token (valid for 10 minutes) and renders a pure-Python SVG QR code (`lanx_core/qr.py`), pairing mobile browsers via `/api/qr-connect` and an `HttpOnly; SameSite=Strict` signed `lanx_sess` cookie. Remote admin access uses the printed `?unlock=` secret with brute-force rate limiting.
 
 ---
 
@@ -117,11 +117,27 @@ You can also change the device name, passcode, and default download folder at an
 
 ```text
 LanX/
-├── lanx.py        Core server, UDP discovery, gossip mesh, parallel downloader, and state
-├── lanx_ui.py     Single-page web UI (connections, library, path picker, chat, settings)
-├── lanx_qr.py     Dependency-free QR code SVG generator (Byte mode, ECC Level L, v1–v15)
-├── README.md      Project documentation
-└── .gitignore     Excludes __pycache__, received/, library/, and .lanx_state.json
+├── lanx.py              CLI entrypoint
+├── lanx_core/
+│   ├── __init__.py      Package exports
+│   ├── config.py        Constants, validation patterns, DH parameters
+│   ├── crypto.py        PBKDF2 key derivation, DH key exchange, HMAC signing
+│   ├── utils.py         Network, filesystem, chunking, and atomic JSON helpers
+│   ├── state.py         AppState persistence, sessions, visibility, nonces
+│   ├── net.py           HTTP client helpers, discovery, gossip, janitor threads
+│   ├── transfer.py      Parallel chunked downloader and chat broadcaster
+│   ├── server.py        HTTP/1.1 server and route-dispatched API handlers
+│   ├── assets.py        Cached static UI asset loader
+│   ├── qr.py            Dependency-free QR SVG generator (Byte, ECC L, v1–v15)
+│   └── cli.py           Argument parsing and startup
+├── ui/
+│   ├── index.html       Web UI markup
+│   ├── style.css        Web UI dark/light theme styles
+│   └── app.js           Web UI client logic, polling, uploads, and modals
+├── tests/
+│   └── test_lanx.py     Unit, security, and integration tests (stdlib unittest)
+├── README.md            Project documentation
+└── .gitignore           Excludes __pycache__, received/, library/, and .lanx_state.json
 ```
 
 ---
@@ -136,5 +152,14 @@ LanX/
 
 ## Security Note
 
-LanX is intended for **trusted local networks**. The shared passcode isolates discovery and peer API endpoints, but HTTP and UDP traffic on the LAN is unencrypted. Do not use LanX on untrusted public networks.
-=======
+LanX is intended for **trusted local networks**. A shared passcode derives a PBKDF2-HMAC-SHA256 group key that is never transmitted over the wire; discovery beacons are HMAC-authenticated with nonces, connected peers establish unique 2048-bit Diffie-Hellman pairwise keys to sign peer requests, and the web UI enforces strict `Host` header validation, CSRF checks, `script-src 'self'` CSP, and rate-limited unlock/QR endpoints. However, HTTP file payloads and UDP discovery metadata on the LAN are unencrypted, so avoid using LanX on untrusted public networks.
+
+---
+
+## Tests
+
+Run the built-in test suite (no external packages required):
+
+```bash
+python3 -m unittest discover -s tests -v
+```

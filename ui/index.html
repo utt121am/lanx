@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LanX - Connected File Sharing</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div><div class="logo">Lan<span>X</span> <small style="font-size:11px;color:var(--muted)">v3</small></div>
+    <div class="tagline">Your connected network, your files</div></div>
+  <div class="who">
+    <span class="chip" id="meinfo">connecting...</span>
+    <span class="chip" id="secwarn" style="display:none;color:var(--warn);border-color:var(--warn)">No passcode</span>
+    <button class="ghost" id="qrbtn">QR connect</button>
+    <button class="ghost" id="theme">Theme</button>
+  </div>
+</header>
+<main>
+  <section class="panel" id="panel-connections">
+    <h2>Connections <span class="count" id="netcount"></span></h2>
+    <p class="hint">Nearby devices appear here. Send a connect request; either side can accept.</p>
+    <div id="nearby"><div class="empty">Looking for devices...</div></div>
+    <h2 style="margin-top:18px">Network members</h2>
+    <p class="hint">Connected devices share public files with everyone in the network.</p>
+    <div id="network"><div class="empty">No connections yet</div></div>
+  </section>
+
+  <section class="panel" id="panel-library">
+    <h2>My library <span class="count" id="mycount"></span></h2>
+    <p class="hint">Uploaded files are private until you make them public or share with selected users.</p>
+    <div class="drop" id="drop">Drop files here or click to upload</div>
+    <div class="actions">
+      <button class="ghost" id="pickfiles">Choose files</button>
+      <button class="ghost" id="pickfolder">Choose folder</button>
+    </div>
+    <input type="file" id="fileinput" multiple hidden>
+    <input type="file" id="folderinput" webkitdirectory directory multiple hidden>
+    <div id="myfiles" style="margin-top:8px"><div class="empty">No files yet</div></div>
+  </section>
+
+  <section class="panel full">
+    <h2>Network files <span class="count" id="netfilecount"></span></h2>
+    <p class="hint">Files others shared with you. Nothing is saved until you press Download and choose a path.</p>
+    <div class="pathbar" id="net-pathbar">
+      <span style="color:var(--muted)">Default save folder:</span>
+      <code id="savepath">...</code>
+      <button class="tiny" id="pickdldir">Choose folder</button>
+    </div>
+    <div id="netfiles"><div class="empty">No files available yet</div></div>
+  </section>
+
+  <section class="panel" id="panel-downloads">
+    <h2>Downloads</h2>
+    <p class="hint">Saved on this device. Share any download into your library to pass it on.</p>
+    <div id="downloads"><div class="empty">Nothing downloaded yet</div></div>
+  </section>
+
+  <section class="panel">
+    <h2>Chat</h2>
+    <p class="hint">Messages to everyone in the connected network.</p>
+    <div class="chatlog" id="chatlog"><div class="empty">No messages yet</div></div>
+    <div class="chatbar">
+      <input id="chattext" placeholder="Type a message..." maxlength="500">
+      <button id="chatsend">Send</button>
+    </div>
+  </section>
+
+  <section class="panel full" id="panel-settings">
+    <h2>Settings</h2>
+    <p class="hint">All devices in one network must use the same passcode.</p>
+    <div class="setting">
+      <label>Device name</label><input id="myname" maxlength="60">
+      <button class="ghost" id="savename">Save</button>
+    </div>
+    <div class="setting">
+      <label>Passcode</label><input id="passcode" type="password" maxlength="128" autocomplete="new-password" placeholder="Enter passcode (leave blank for none)">
+      <button class="ghost" id="savepass">Save passcode</button>
+      <small id="passstatus" style="color:var(--muted)"></small>
+    </div>
+    <div class="setting">
+      <label>Download folder</label><input id="dldir" style="min-width:240px;flex:1;max-width:460px">
+      <button class="ghost" id="browsedldir">Browse</button>
+      <button class="ghost" id="savedldir">Save folder</button>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+<div class="modal" id="authmodal">
+  <div class="box left">
+    <h2>Authorization required</h2>
+    <p class="hint">Remote access requires the admin unlock link/secret printed in the host terminal, or scanning a QR code from the host UI.</p>
+    <div class="field">
+      <label>Admin secret</label>
+      <input id="unlocksecret" type="password" placeholder="Paste admin secret...">
+    </div>
+    <div class="actions" style="margin-top:12px">
+      <button id="unlockbtn">Unlock</button>
+    </div>
+  </div>
+</div>
+<div class="modal" id="qrmodal">
+  <div class="box">
+    <h2>Connect a phone</h2>
+    <p class="hint">Scan this with your phone camera. It opens LanX and connects automatically.</p>
+    <div id="qrwrap"></div>
+    <div class="link" id="qrlink">Generating...</div>
+    <div class="actions" style="justify-content:center">
+      <button class="ghost" id="qrcopy">Copy link</button>
+      <button class="ghost" id="qrclose">Close</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="dlmodal">
+  <div class="box left">
+    <h2>Save file</h2>
+    <p class="hint" id="dlfileinfo" style="margin-bottom:10px"></p>
+    <div class="field" id="dlfolder-field">
+      <label>Save to folder</label>
+      <div class="rowline">
+        <input id="dlfolder" placeholder="/path/to/folder">
+        <button class="ghost" id="dlbrowse">Browse</button>
+      </div>
+    </div>
+    <div class="field">
+      <label>File name</label>
+      <input id="dlfilename">
+    </div>
+    <div class="actions" style="margin-top:14px">
+      <button id="dlconfirm">Save to path</button>
+      <button class="ghost" id="dlbrowser">Download in browser</button>
+      <button class="ghost" id="dlcancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="dirmodal">
+  <div class="box left">
+    <h2>Choose folder</h2>
+    <div class="chips" id="dirshortcuts"></div>
+    <div class="pathbar" style="margin:6px 0">
+      <button class="tiny" id="dirup">Up</button>
+      <code id="dircurrent"></code>
+    </div>
+    <div class="dirlist" id="dirlist"></div>
+    <div class="field">
+      <div class="rowline">
+        <input id="newdirname" placeholder="New folder name...">
+        <button class="ghost" id="newdirbtn">Create</button>
+      </div>
+    </div>
+    <div class="actions" style="margin-top:12px">
+      <button id="dirselect">Use this folder</button>
+      <button class="ghost" id="dircancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

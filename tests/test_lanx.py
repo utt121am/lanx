@@ -1,0 +1,289 @@
+"""Unit, security, and integration tests for LanX v3 (pure Python stdlib)."""
+
+import hashlib
+import hmac
+import http.client
+import json
+import os
+import secrets
+import socket
+import tempfile
+import threading
+import time
+import unittest
+
+from lanx_core.crypto import sign_discovery, signed_headers
+from lanx_core.qr import qr_matrix, qr_svg
+from lanx_core.server import LanXHandler, LanXServer
+from lanx_core.state import AppState
+from lanx_core.transfer import download_file
+from lanx_core.utils import chunk_plan, chunk_slice, file_sha256, is_path_within, safe_filename
+
+
+def start_test_node(tmpdir, name, passcode="test-secret-123"):
+    data_dir = os.path.join(tmpdir, name)
+    os.makedirs(data_dir, exist_ok=True)
+    state = AppState(data_dir=data_dir, name=name, passcode=passcode)
+    state.ip = "127.0.0.1"
+    server = LanXServer(("127.0.0.1", 0), LanXHandler)
+    state.port = server.server_address[1]
+    handler_cls = type(f"Handler_{name}", (LanXHandler,), {"state": state, "verbose": False})
+    server.RequestHandlerClass = handler_cls
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    return state, server
+
+
+def http_req(port, method, path, body=None, headers=None):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    hdrs = dict(headers or {})
+    if "Host" not in hdrs:
+        hdrs["Host"] = f"127.0.0.1:{port}"
+    raw = None
+    if isinstance(body, (dict, list)):
+        raw = json.dumps(body).encode("utf-8")
+        hdrs.setdefault("Content-Type", "application/json")
+        hdrs.setdefault("Content-Length", str(len(raw)))
+    elif isinstance(body, bytes):
+        raw = body
+        hdrs.setdefault("Content-Length", str(len(raw)))
+    conn.request(method, path, body=raw, headers=hdrs)
+    resp = conn.getresponse()
+    data = resp.read()
+    resp_headers = dict(resp.getheaders())
+    conn.close()
+    return resp.status, resp_headers, data
+
+
+class TestLanXHelpers(unittest.TestCase):
+    def test_safe_filename_and_chunk_plan(self):
+        self.assertEqual(safe_filename("../../etc/passwd"), "passwd")
+        self.assertEqual(safe_filename(".."), "unnamed")
+        self.assertEqual(chunk_plan(500), (1, 500))
+        total, length = chunk_plan(2_000_000)
+        self.assertEqual(total, 6)
+        covered = sum(chunk_slice(2_000_000, length, i)[1] for i in range(total))
+        self.assertEqual(covered, 2_000_000)
+
+    def test_qr_generation(self):
+        size, matrix = qr_matrix("http://192.168.1.10:8321/?connect=abc&token=123")
+        self.assertGreaterEqual(size, 21)
+        self.assertEqual(len(matrix), size)
+        svg = qr_svg("http://192.168.1.10:8321/")
+        self.assertTrue(svg.startswith("<svg ") and svg.endswith("</svg>"))
+
+    def test_is_path_within(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = os.path.join(tmpdir, "dl")
+            os.makedirs(base)
+            inside = os.path.join(base, "file.txt")
+            outside = os.path.join(tmpdir, "other.txt")
+            self.assertTrue(is_path_within(base, inside))
+            self.assertFalse(is_path_within(base, base))
+            self.assertFalse(is_path_within(base, outside))
+
+
+class TestLanXSecurityAndMesh(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir_ctx = tempfile.TemporaryDirectory()
+        self.tmpdir = self.tmpdir_ctx.name
+        self.state_a, self.srv_a = start_test_node(self.tmpdir, "nodeA")
+        self.state_b, self.srv_b = start_test_node(self.tmpdir, "nodeB")
+        self.state_c, self.srv_c = start_test_node(self.tmpdir, "nodeC")
+
+    def tearDown(self):
+        for srv in (self.srv_a, self.srv_b, self.srv_c):
+            srv.shutdown()
+            srv.server_close()
+        self.tmpdir_ctx.cleanup()
+
+    def _connect_a_to_b(self):
+        self.state_a.nearby[self.state_b.device_id] = {
+            "id": self.state_b.device_id, "name": self.state_b.name,
+            "ip": "127.0.0.1", "port": self.state_b.port, "last_seen": time.time(),
+        }
+        st, _, _ = http_req(self.state_a.port, "POST", "/connect", {"id": self.state_b.device_id})
+        self.assertEqual(st, 200)
+        st, _, _ = http_req(self.state_b.port, "POST", "/connection/accept", {"id": self.state_a.device_id})
+        self.assertEqual(st, 200)
+        return bytes.fromhex(self.state_a.peer_keys[self.state_b.device_id])
+
+    def test_host_header_and_csrf_protection(self):
+        st, _, _ = http_req(self.state_a.port, "GET", "/", headers={"Host": f"evil.com:{self.state_a.port}"})
+        self.assertEqual(st, 403)
+        st, _, _ = http_req(self.state_a.port, "GET", "/", headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(st, 403)
+        st, _, _ = http_req(
+            self.state_a.port, "POST", "/api/settings", {"name": "hacked"},
+            headers={"Origin": f"http://evil.com:{self.state_a.port}"}
+        )
+        self.assertEqual(st, 403)
+
+    def test_static_ui_assets_and_csp(self):
+        st, hdrs, html_bytes = http_req(self.state_a.port, "GET", "/")
+        self.assertEqual(st, 200)
+        csp = hdrs.get("Content-Security-Policy", "")
+        self.assertIn("script-src 'self'", csp)
+        self.assertNotIn("'unsafe-inline'", csp.split("script-src")[1].split(";")[0])
+        self.assertIn(b'<link rel="stylesheet" href="/style.css">', html_bytes)
+        self.assertIn(b'<script src="/app.js"></script>', html_bytes)
+
+        st_css, hdrs_css, css_bytes = http_req(self.state_a.port, "GET", "/style.css")
+        self.assertEqual(st_css, 200)
+        self.assertIn("text/css", hdrs_css.get("Content-Type", ""))
+        self.assertIn(b"--accent:", css_bytes)
+
+        st_js, hdrs_js, js_bytes = http_req(self.state_a.port, "GET", "/app.js")
+        self.assertEqual(st_js, 200)
+        self.assertIn("javascript", hdrs_js.get("Content-Type", ""))
+        self.assertNotIn(b"S.settings.passcode", js_bytes)
+
+        st_xs, _, _ = http_req(self.state_a.port, "GET", "/app.js", headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(st_xs, 403)
+
+    def test_unlock_rate_limit_and_qr_revocation(self):
+        for _ in range(10):
+            st, _, _ = http_req(self.state_a.port, "POST", "/api/unlock", {"secret": "wrong"})
+            self.assertEqual(st, 403)
+        st, _, _ = http_req(self.state_a.port, "POST", "/api/unlock", {"secret": self.state_a.admin_secret})
+        self.assertEqual(st, 429)
+        self.state_a.auth_failures.clear()
+        st, hdrs, _ = http_req(self.state_a.port, "POST", "/api/unlock", {"secret": self.state_a.admin_secret})
+        self.assertEqual(st, 200)
+        self.assertIn("lanx_sess=", hdrs.get("Set-Cookie", ""))
+
+        st, _, data = http_req(self.state_a.port, "POST", "/api/qr", {})
+        self.assertEqual(st, 200)
+        token = json.loads(data)["url"].split("token=")[1].split("&")[0]
+        st, hdrs, _ = http_req(self.state_a.port, "POST", "/api/qr-connect", {
+            "device": self.state_a.device_id, "token": token, "name": "MyPhone"
+        })
+        self.assertEqual(st, 200)
+        phone_cookie = hdrs["Set-Cookie"].split(";")[0]
+        phone_uid, phone_role = self.state_a.verify_session(phone_cookie.split("=", 1)[1])
+        self.assertEqual(phone_role, "phone")
+
+        st, _, _ = http_req(self.state_a.port, "POST", "/api/settings", {"name": "pwn"}, headers={"Cookie": phone_cookie})
+        self.assertEqual(st, 403)
+        st, _, _ = http_req(self.state_a.port, "GET", "/api/fs/list", headers={"Cookie": phone_cookie})
+        self.assertEqual(st, 403)
+
+        st, _, _ = http_req(self.state_a.port, "POST", "/connection/remove", {"id": phone_uid})
+        self.assertEqual(st, 200)
+        self.assertEqual(self.state_a.verify_session(phone_cookie.split("=", 1)[1]), (None, None))
+
+    def test_dh_handshake_replay_impersonation_and_gossip(self):
+        pair_key_ab = self._connect_a_to_b()
+        self.assertEqual(
+            self.state_a.peer_keys[self.state_b.device_id],
+            self.state_b.peer_keys[self.state_a.device_id],
+        )
+
+        chat_body = {"text": "hello B", "from": "nodeA", "from_id": self.state_a.device_id}
+        raw_chat = json.dumps(chat_body).encode("utf-8")
+        signed_hdrs = signed_headers(pair_key_ab, self.state_a.device_id, "POST", "/chat", raw_chat)
+        st, _, _ = http_req(self.state_b.port, "POST", "/chat", raw_chat, headers=signed_hdrs)
+        self.assertEqual(st, 200)
+
+        # Replay rejected
+        st, _, _ = http_req(self.state_b.port, "POST", "/chat", raw_chat, headers=signed_hdrs)
+        self.assertEqual(st, 403)
+
+        # Impersonation by node C (same passcode) rejected
+        forged = signed_headers(self.state_c.auth_bytes(), self.state_a.device_id, "POST", "/chat", raw_chat)
+        st, _, _ = http_req(self.state_b.port, "POST", "/chat", raw_chat, headers=forged)
+        self.assertEqual(st, 403)
+
+        # Gossip XSS visibility & phone hijack rejected
+        evil_gossip = {
+            "from": self.state_a.device_id, "name": "nodeA", "port": self.state_a.port,
+            "neighbors": [self.state_b.device_id],
+            "members": {
+                "victim_phone": {"name": "VictimPhone", "ip": "127.0.0.1", "port": 9999,
+                                 "kind": "phone", "host": self.state_b.device_id, "ts": 9999999999}
+            },
+            "files": {
+                "xssfile1": {
+                    "name": "x.txt", "size": 5, "sha": "a" * 64,
+                    "owner": self.state_a.device_id, "owner_name": "A",
+                    "visibility": '"><img src=x onerror=alert(1)>',
+                    "host": self.state_a.device_id,
+                }
+            },
+            "deleted": {},
+        }
+        raw_gossip = json.dumps(evil_gossip).encode("utf-8")
+        g_hdrs = signed_headers(pair_key_ab, self.state_a.device_id, "POST", "/gossip", raw_gossip)
+        st, _, _ = http_req(self.state_b.port, "POST", "/gossip", raw_gossip, headers=g_hdrs)
+        self.assertEqual(st, 200)
+        self.assertNotIn("xssfile1", self.state_b.catalog)
+        self.assertNotIn("victim_phone", self.state_b.known)
+
+    def test_upload_parallel_download_and_delete_confinement(self):
+        pair_key_ab = self._connect_a_to_b()
+
+        with socket.create_connection(("127.0.0.1", self.state_a.port), timeout=5) as sock:
+            sock.sendall(
+                f"POST /api/upload?name=test.bin HTTP/1.1\r\nHost: 127.0.0.1:{self.state_a.port}\r\n"
+                "Connection: close\r\n\r\n".encode()
+            )
+            self.assertIn(b"411 ", sock.recv(4096).splitlines()[0])
+
+        payload_bytes = secrets.token_bytes(1_500_000)
+        expected_sha = hashlib.sha256(payload_bytes).hexdigest()
+        st, _, up_resp = http_req(self.state_a.port, "POST", "/api/upload?name=sample.bin", payload_bytes)
+        self.assertEqual(st, 200)
+        fid = json.loads(up_resp)["id"]
+        st, _, _ = http_req(self.state_a.port, "POST", "/api/file/visibility", {"id": fid, "visibility": "public"})
+        self.assertEqual(st, 200)
+
+        with self.state_a.lock:
+            g_payload = {
+                "from": self.state_a.device_id, "name": self.state_a.name, "port": self.state_a.port,
+                "neighbors": sorted(self.state_a.connections), "members": {}, "deleted": {},
+                "files": {fid: self.state_a.public_record(fid, self.state_a.files[fid])},
+            }
+        raw_gp = json.dumps(g_payload).encode("utf-8")
+        st, _, _ = http_req(
+            self.state_b.port, "POST", "/gossip", raw_gp,
+            headers=signed_headers(pair_key_ab, self.state_a.device_id, "POST", "/gossip", raw_gp)
+        )
+        self.assertEqual(st, 200)
+        self.assertIn(fid, self.state_b.catalog)
+
+        dl_dest = os.path.join(self.tmpdir, "custom_dl")
+        download_file(self.state_b, fid, self.state_b.device_id, dest_dir=dl_dest, dest_name="sample.bin")
+        saved_file = os.path.join(dl_dest, "sample.bin")
+        self.assertTrue(os.path.isfile(saved_file))
+        self.assertEqual(file_sha256(saved_file), expected_sha)
+        self.assertEqual(self.state_b.download_jobs[fid]["status"], "done")
+
+        outside_file = os.path.join(self.tmpdir, "outside.txt")
+        with open(outside_file, "w", encoding="utf-8") as handle:
+            handle.write("keep me")
+        st, _, _ = http_req(self.state_b.port, "POST", "/api/download/delete", {
+            "path": outside_file, "name": "outside.txt"
+        })
+        self.assertEqual(st, 400)
+        self.assertTrue(os.path.isfile(outside_file))
+
+        st, _, _ = http_req(self.state_b.port, "POST", "/api/download/delete", {
+            "path": saved_file, "name": "sample.bin"
+        })
+        self.assertEqual(st, 200)
+        self.assertFalse(os.path.exists(saved_file))
+
+    def test_discovery_hmac(self):
+        ts = "%.3f" % time.time()
+        nonce = secrets.token_hex(12)
+        sig = sign_discovery(
+            self.state_a.auth_bytes(), self.state_a.device_id, self.state_a.name, self.state_a.port, ts, nonce
+        )
+        expected = sign_discovery(
+            self.state_b.auth_bytes(), self.state_a.device_id, self.state_a.name, self.state_a.port, ts, nonce
+        )
+        self.assertTrue(hmac.compare_digest(sig, expected))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -5,6 +5,8 @@ pairing URLs. Returns an SVG string that can be dropped straight into a web
 page or served via HTTP.
 """
 
+from functools import lru_cache
+
 EXP = [0] * 512
 LOG = [0] * 256
 _x = 1
@@ -62,6 +64,7 @@ def _mul(a, b):
     return EXP[LOG[a] + LOG[b]]
 
 
+@lru_cache(maxsize=32)
 def _generator(degree):
     poly = [1]
     for i in range(degree):
@@ -70,7 +73,7 @@ def _generator(degree):
             nxt[j] ^= value
             nxt[j + 1] ^= _mul(value, EXP[i])
         poly = nxt
-    return poly
+    return tuple(poly)
 
 
 def _ecc(data, degree):
