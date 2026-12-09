@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download LanX - Multi-OS Installer</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div>
+    <div class="logo">Lan<span>X</span> <small style="font-size:11px;color:var(--muted)">download center</small></div>
+    <div class="tagline">Fast, private LAN file sharing — pick your device to get started</div>
+  </div>
+  <div class="who">
+    <span class="chip" id="portalhost">Loading...</span>
+    <button class="ghost" id="theme">Theme</button>
+  </div>
+</header>
+
+<main>
+  <section class="panel full portal-hero" id="hero">
+    <div>
+      <span class="badge public" id="detectedbadge">Detecting device…</span>
+      <h1 id="herotitle">Get LanX for your device</h1>
+      <p id="herodesc">Download and run LanX directly from this local network — no internet required.</p>
+    </div>
+    <div class="portal-cta" id="herocta"></div>
+  </section>
+
+  <section class="panel full">
+    <h2>Choose Platform</h2>
+    <p class="hint">Pick any operating system below to see all available installers, executables, and commands.</p>
+    <div class="os-grid" id="ostabs">
+      <button class="os-tab" data-os="windows">🪟 Windows</button>
+      <button class="os-tab" data-os="linux">🐧 Linux</button>
+      <button class="os-tab" data-os="macos">🍎 macOS</button>
+      <button class="os-tab" data-os="android">🤖 Android</button>
+      <button class="os-tab" data-os="python">🐍 Python</button>
+    </div>
+    <div id="osnote" class="pathbar" style="margin:6px 0 4px"></div>
+    <div class="pkg-grid" id="pkglist"><div class="empty">Loading packages...</div></div>
+  </section>
+
+  <section class="panel full">
+    <h2>How to connect in 3 steps</h2>
+    <div class="steps-grid">
+      <div class="step-card">
+        <b>1. Download &amp; Install</b>
+        <small>Download the installer or app for your device above and open it.</small>
+      </div>
+      <div class="step-card">
+        <b>2. Stay on the same Wi-Fi</b>
+        <small>Devices automatically find each other on your local network (UDP 45231 / TCP 8321).</small>
+      </div>
+      <div class="step-card">
+        <b>3. Share &amp; Download</b>
+        <small>Enter the shared passcode (if set) in Settings, or tap Connect to start sharing files.</small>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+<script src="/portal.js"></script>
+</body>
+</html>

@@ -37,6 +37,7 @@ from .utils import (
     is_path_within,
     resolve_download_target,
     safe_filename,
+    valid_host_header,
     valid_id,
     valid_peer_addr,
 )
@@ -92,34 +93,9 @@ class LanXHandler(BaseHTTPRequestHandler):
         )
 
     def _valid_host_header(self):
-        host_hdr = (self.headers.get("Host") or "").strip()
-        if not host_hdr:
-            return False
-        if host_hdr.startswith("["):
-            end = host_hdr.find("]")
-            if end == -1:
-                return False
-            hostname = host_hdr[1:end]
-            rest = host_hdr[end + 1:]
-            port_part = rest[1:] if rest.startswith(":") else ""
-        elif ":" in host_hdr:
-            hostname, port_part = host_hdr.rsplit(":", 1)
-        else:
-            hostname, port_part = host_hdr, ""
-        expected_port = str(self.state.port)
-        if port_part:
-            if port_part != expected_port:
-                return False
-        elif self.state.port != 80:
-            return False
-        allowed = {"127.0.0.1", "localhost", "::1", self.state.ip}
-        try:
-            sock_ip = self.connection.getsockname()[0]
-            if sock_ip:
-                allowed.add(sock_ip)
-        except Exception:
-            pass
-        return hostname.lower() in {a.lower() for a in allowed if a}
+        return valid_host_header(
+            self.headers.get("Host"), self.state.port, self.state.ip, self.connection
+        )
 
     def _same_origin(self):
         sec_fetch = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()

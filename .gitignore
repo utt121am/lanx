@@ -1,7 +1,11 @@
-# Python bytecode & caches
+# Python bytecode & packaging builds
 __pycache__/
 *.py[cod]
 *$py.class
+*.egg-info/
+build/
+dist/
+*.spec
 
 # LanX runtime data, library & downloads
 received/

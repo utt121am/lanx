@@ -12,22 +12,58 @@ from .config import CHUNK_SIZE, ID_RE, MAX_PARALLEL_CHUNKS, SMALL_FILE_LIMIT
 
 
 def get_lan_ip():
-    """Detect the primary LAN IPv4 address of this host."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        sock.connect(("8.8.8.8", 80))
-        return sock.getsockname()[0]
-    except Exception:
-        pass
-    finally:
-        sock.close()
+    """Detect the primary LAN IPv4 address of this host (works offline too)."""
+    for probe in (("8.8.8.8", 80), ("10.255.255.255", 1), ("192.168.1.1", 80)):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.connect(probe)
+            ip = sock.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+        except Exception:
+            pass
+        finally:
+            sock.close()
     try:
         ip = socket.gethostbyname(socket.gethostname())
-        if ip != "127.0.0.1":
+        if ip and not ip.startswith("127."):
             return ip
     except Exception:
         pass
     return "127.0.0.1"
+
+
+def valid_host_header(host_hdr, expected_port, lan_ip, conn=None):
+    """Verify Host header matches local interface IP, loopback, or mDNS hostname."""
+    host_hdr = (host_hdr or "").strip()
+    if not host_hdr:
+        return False
+    if host_hdr.startswith("["):
+        end = host_hdr.find("]")
+        if end == -1:
+            return False
+        hostname = host_hdr[1:end]
+        rest = host_hdr[end + 1:]
+        port_part = rest[1:] if rest.startswith(":") else ""
+    elif ":" in host_hdr:
+        hostname, port_part = host_hdr.rsplit(":", 1)
+    else:
+        hostname, port_part = host_hdr, ""
+    if port_part:
+        if port_part != str(expected_port):
+            return False
+    elif expected_port != 80:
+        return False
+    local_name = socket.gethostname().split(".")[0]
+    allowed = {"127.0.0.1", "localhost", "::1", lan_ip, local_name, f"{local_name}.local"}
+    if conn is not None:
+        try:
+            sock_ip = conn.getsockname()[0]
+            if sock_ip:
+                allowed.add(sock_ip)
+        except Exception:
+            pass
+    return hostname.lower() in {a.lower() for a in allowed if a}
 
 
 def subnet_broadcast(ip):

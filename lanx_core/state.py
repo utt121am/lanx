@@ -33,6 +33,7 @@ class AppState:
         self.auth = self._empty_auth
         self.ip = get_lan_ip()
         self.port = None
+        self.portal_port = None
         self.discovery_port = None
 
         self.nearby = {}         # device id -> info
@@ -279,7 +280,8 @@ class AppState:
             return {
                 "me": {"device_id": self.device_id, "user_id": uid, "role": role,
                        "name": self.name if is_host else self.clients.get(uid, {}).get("name", "Phone"),
-                       "ip": self.ip, "port": self.port},
+                       "ip": self.ip, "port": self.port,
+                       "portal_port": self.portal_port if is_host else None},
                 "settings": {"name": self.name,
                              "has_passcode": not hmac.compare_digest(self.auth, self._empty_auth),
                              "downloads_dir": self.downloads_dir if is_host else "",

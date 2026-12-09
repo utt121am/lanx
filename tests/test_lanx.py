@@ -3,21 +3,28 @@
 import hashlib
 import hmac
 import http.client
+import io
 import json
 import os
 import secrets
+import shutil
 import socket
+import subprocess
 import tempfile
 import threading
 import time
 import unittest
+import zipfile
 
+from lanx_core.config import DEFAULT_PORTAL_PORT
 from lanx_core.crypto import sign_discovery, signed_headers
+from lanx_core.packager import PortalPackager
+from lanx_core.portal import start_portal_server
 from lanx_core.qr import qr_matrix, qr_svg
 from lanx_core.server import LanXHandler, LanXServer
 from lanx_core.state import AppState
 from lanx_core.transfer import download_file
-from lanx_core.utils import chunk_plan, chunk_slice, file_sha256, is_path_within, safe_filename
+from lanx_core.utils import chunk_plan, chunk_slice, file_sha256, is_path_within, safe_filename, valid_host_header
 
 
 def start_test_node(tmpdir, name, passcode="test-secret-123"):
@@ -81,6 +88,13 @@ class TestLanXHelpers(unittest.TestCase):
             self.assertTrue(is_path_within(base, inside))
             self.assertFalse(is_path_within(base, base))
             self.assertFalse(is_path_within(base, outside))
+
+    def test_valid_host_header_allows_mdns_and_blocks_evil(self):
+        local_name = socket.gethostname().split(".")[0]
+        self.assertEqual(DEFAULT_PORTAL_PORT, 4444)
+        self.assertTrue(valid_host_header(f"{local_name}.local:4444", 4444, "192.168.1.5"))
+        self.assertTrue(valid_host_header("192.168.1.5:4444", 4444, "192.168.1.5"))
+        self.assertFalse(valid_host_header("evil.com:4444", 4444, "192.168.1.5"))
 
 
 class TestLanXSecurityAndMesh(unittest.TestCase):
@@ -283,6 +297,132 @@ class TestLanXSecurityAndMesh(unittest.TestCase):
             self.state_b.auth_bytes(), self.state_a.device_id, self.state_a.name, self.state_a.port, ts, nonce
         )
         self.assertTrue(hmac.compare_digest(sig, expected))
+
+
+class TestPortalAndPackaging(unittest.TestCase):
+    def test_packager_builds_all_os_artifacts(self):
+        packager = PortalPackager()
+        origin = "http://127.0.0.1:4444"
+        pkgs = packager.list_packages(origin)
+        oses = {p["os"] for p in pkgs}
+        self.assertEqual(oses, {"windows", "linux", "macos", "android", "python"})
+
+        # Verify wheel contents
+        whl_data, _, _ = packager.get_artifact("lanx-3.0.0-py3-none-any.whl", origin)
+        with zipfile.ZipFile(io.BytesIO(whl_data)) as zf:
+            names = set(zf.namelist())
+            self.assertIn("lanx_core/__init__.py", names)
+            self.assertIn("lanx_core/ui/index.html", names)
+            self.assertIn("lanx-3.0.0.dist-info/RECORD", names)
+
+        # Verify Windows zip contents
+        win_data, _, _ = packager.get_artifact("lanx-windows.zip", origin)
+        with zipfile.ZipFile(io.BytesIO(win_data)) as zf:
+            names = set(zf.namelist())
+            self.assertIn("Run-LanX.bat", names)
+            self.assertIn("Install-LanX.ps1", names)
+            self.assertIn("lanx_core/ui/app.js", names)
+
+        # Verify Debian .deb ar header, md5sums, directories, and dpkg-deb if present
+        deb_data, _, _ = packager.get_artifact("lanx_3.0.0_all.deb", origin)
+        self.assertTrue(deb_data.startswith(b"!<arch>\ndebian-binary"))
+        self.assertIn(b"control.tar.gz", deb_data)
+        self.assertIn(b"data.tar.gz", deb_data)
+        if shutil.which("dpkg-deb"):
+            with tempfile.TemporaryDirectory() as tmpdir:
+                deb_path = os.path.join(tmpdir, "lanx_3.0.0_all.deb")
+                with open(deb_path, "wb") as handle:
+                    handle.write(deb_data)
+                ctrl_dir = os.path.join(tmpdir, "ctrl")
+                ext_dir = os.path.join(tmpdir, "ext")
+                os.makedirs(ctrl_dir)
+                os.makedirs(ext_dir)
+                subprocess.run(["dpkg-deb", "-e", deb_path, ctrl_dir], check=True)
+                subprocess.run(["dpkg-deb", "-x", deb_path, ext_dir], check=True)
+                self.assertTrue(os.path.isfile(os.path.join(ctrl_dir, "md5sums")))
+                self.assertTrue(os.path.isfile(os.path.join(ext_dir, "usr/bin/lanx")))
+                self.assertTrue(os.path.isfile(os.path.join(ext_dir, "usr/lib/lanx/lanx.py")))
+
+        # Verify single-file executable zipapp runs cleanly
+        pyz_data, _, _ = packager.get_artifact("lanx.pyz", origin)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pyz_path = os.path.join(tmpdir, "lanx.pyz")
+            with open(pyz_path, "wb") as handle:
+                handle.write(pyz_data)
+            os.chmod(pyz_path, 0o755)
+            res = subprocess.run([pyz_path, "--help"], capture_output=True, text=True, check=True)
+            self.assertIn("--portal-port", res.stdout)
+
+    def test_portal_server_routes_and_isolation(self):
+        srv, port, used_fallback = start_portal_server("127.0.0.1", "TestHost", 8321, 18322)
+        self.assertIsNotNone(srv)
+        self.assertEqual(port, 18322)
+        self.assertFalse(used_fallback)
+        t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        t.start()
+        try:
+            # Host header & cross-site checks
+            st, _, _ = http_req(port, "GET", "/", headers={"Host": f"evil.com:{port}"})
+            self.assertEqual(st, 403)
+            st, _, _ = http_req(port, "GET", "/", headers={"Sec-Fetch-Site": "cross-site"})
+            self.assertEqual(st, 403)
+
+            # Portal HTML, CSS, JS, and API
+            st, hdrs, html = http_req(port, "GET", "/")
+            self.assertEqual(st, 200)
+            self.assertIn("script-src 'self'", hdrs.get("Content-Security-Policy", ""))
+            self.assertIn(b"/portal.js", html)
+
+            st, _, js = http_req(port, "GET", "/portal.js")
+            self.assertEqual(st, 200)
+            self.assertIn(b"/api/packages", js)
+
+            st, _, pkg_json = http_req(port, "GET", "/api/packages")
+            self.assertEqual(st, 200)
+            meta = json.loads(pkg_json)
+            self.assertGreaterEqual(len(meta["packages"]), 10)
+
+            # Download Debian package & PowerShell script
+            st, dl_hdrs, deb = http_req(port, "GET", "/download/lanx_3.0.0_all.deb")
+            self.assertEqual(st, 200)
+            self.assertIn("attachment; filename=", dl_hdrs.get("Content-Disposition", ""))
+            self.assertTrue(deb.startswith(b"!<arch>\n"))
+
+            st, _, ps1 = http_req(port, "GET", "/download/install-lanx.ps1")
+            self.assertEqual(st, 200)
+            self.assertIn(b"Invoke-WebRequest", ps1)
+
+            # Verify Android APK is served cleanly from releases/
+            st, apk_hdrs, apk_bytes = http_req(port, "GET", "/download/lanx-android.apk")
+            self.assertEqual(st, 200)
+            self.assertIn("android.package-archive", apk_hdrs.get("Content-Type", ""))
+            with zipfile.ZipFile(io.BytesIO(apk_bytes)) as zf:
+                apk_names = set(zf.namelist())
+                self.assertIn("AndroidManifest.xml", apk_names)
+                self.assertIn("classes.dex", apk_names)
+
+            # Isolation: main UI/admin endpoints must NOT exist on portal port
+            st, _, _ = http_req(port, "GET", "/api/state")
+            self.assertEqual(st, 404)
+            st, _, _ = http_req(port, "GET", "/api/fs/list")
+            self.assertEqual(st, 404)
+
+            # Fallback when fixed portal port is already taken
+            srv2, fb_port, fb_used = start_portal_server("127.0.0.1", "TestHost2", 8321, 18322)
+            self.assertIsNotNone(srv2)
+            self.assertTrue(fb_used)
+            self.assertNotEqual(fb_port, 18322)
+            t2 = threading.Thread(target=srv2.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            t2.start()
+            try:
+                st2, _, _ = http_req(fb_port, "GET", "/api/packages")
+                self.assertEqual(st2, 200)
+            finally:
+                srv2.shutdown()
+                srv2.server_close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

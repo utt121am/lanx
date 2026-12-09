@@ -9,27 +9,19 @@
 <body>
 <header>
   <div><div class="logo">Lan<span>X</span> <small style="font-size:11px;color:var(--muted)">v3</small></div>
-    <div class="tagline">Your connected network, your files</div></div>
+    <div class="tagline">Simple local file sharing &amp; chat</div></div>
   <div class="who">
     <span class="chip" id="meinfo">connecting...</span>
+    <button class="ghost" id="portalchip" style="display:none" title="Copy LAN installer portal link"></button>
     <span class="chip" id="secwarn" style="display:none;color:var(--warn);border-color:var(--warn)">No passcode</span>
     <button class="ghost" id="qrbtn">QR connect</button>
     <button class="ghost" id="theme">Theme</button>
   </div>
 </header>
 <main>
-  <section class="panel" id="panel-connections">
-    <h2>Connections <span class="count" id="netcount"></span></h2>
-    <p class="hint">Nearby devices appear here. Send a connect request; either side can accept.</p>
-    <div id="nearby"><div class="empty">Looking for devices...</div></div>
-    <h2 style="margin-top:18px">Network members</h2>
-    <p class="hint">Connected devices share public files with everyone in the network.</p>
-    <div id="network"><div class="empty">No connections yet</div></div>
-  </section>
-
   <section class="panel" id="panel-library">
-    <h2>My library <span class="count" id="mycount"></span></h2>
-    <p class="hint">Uploaded files are private until you make them public or share with selected users.</p>
+    <h2>My files <span class="count" id="mycount"></span></h2>
+    <p class="hint">Public files can be copied, downloaded, or removed. Private files can only be removed.</p>
     <div class="drop" id="drop">Drop files here or click to upload</div>
     <div class="actions">
       <button class="ghost" id="pickfiles">Choose files</button>
@@ -37,29 +29,42 @@
     </div>
     <input type="file" id="fileinput" multiple hidden>
     <input type="file" id="folderinput" webkitdirectory directory multiple hidden>
-    <div id="myfiles" style="margin-top:8px"><div class="empty">No files yet</div></div>
-  </section>
-
-  <section class="panel full">
-    <h2>Network files <span class="count" id="netfilecount"></span></h2>
-    <p class="hint">Files others shared with you. Nothing is saved until you press Download and choose a path.</p>
-    <div class="pathbar" id="net-pathbar">
-      <span style="color:var(--muted)">Default save folder:</span>
-      <code id="savepath">...</code>
-      <button class="tiny" id="pickdldir">Choose folder</button>
+    <div id="uploads" class="uploads" style="display:none"></div>
+    <div id="myfiles" style="margin-top:12px">
+      <div class="file-section">
+        <h3>Public <span class="count" id="pubcount"></span></h3>
+        <div id="pubfiles"><div class="empty">No public files</div></div>
+      </div>
+      <div class="file-section">
+        <h3>Private <span class="count" id="privcount"></span></h3>
+        <div id="privfiles"><div class="empty">No private files</div></div>
+      </div>
     </div>
-    <div id="netfiles"><div class="empty">No files available yet</div></div>
   </section>
 
-  <section class="panel" id="panel-downloads">
-    <h2>Downloads</h2>
-    <p class="hint">Saved on this device. Share any download into your library to pass it on.</p>
-    <div id="downloads"><div class="empty">Nothing downloaded yet</div></div>
+  <section class="panel" id="panel-shared">
+    <h2>Received <span class="count" id="netfilecount"></span></h2>
+    <p class="hint">Files shared with you from other devices. Copy link, download, or remove.</p>
+    <div class="pathbar" id="net-pathbar">
+      <span style="color:var(--muted)">Save folder:</span>
+      <code id="savepath">...</code>
+      <button class="tiny" id="pickdldir">Change</button>
+    </div>
+    <div id="netfiles"><div class="empty">No received files yet</div></div>
+  </section>
+
+  <section class="panel" id="panel-connections">
+    <h2>Devices <span class="count" id="netcount"></span></h2>
+    <p class="hint">Nearby devices on the same Wi-Fi. Connect to share files and chat.</p>
+    <div id="nearby"><div class="empty">Looking for devices...</div></div>
+    <h2 style="margin-top:18px">Connected members</h2>
+    <p class="hint">Devices currently linked to your network.</p>
+    <div id="network"><div class="empty">No devices connected yet</div></div>
   </section>
 
   <section class="panel">
     <h2>Chat</h2>
-    <p class="hint">Messages to everyone in the connected network.</p>
+    <p class="hint">Send a quick message to connected devices.</p>
     <div class="chatlog" id="chatlog"><div class="empty">No messages yet</div></div>
     <div class="chatbar">
       <input id="chattext" placeholder="Type a message..." maxlength="500">
@@ -67,9 +72,15 @@
     </div>
   </section>
 
+  <section class="panel full" id="panel-downloads">
+    <h2>Saved downloads</h2>
+    <p class="hint">Files saved on this computer. You can copy their path, re-share, or remove them.</p>
+    <div id="downloads"><div class="empty">Nothing downloaded yet</div></div>
+  </section>
+
   <section class="panel full" id="panel-settings">
     <h2>Settings</h2>
-    <p class="hint">All devices in one network must use the same passcode.</p>
+    <p class="hint">All devices in one private group must use the same passcode.</p>
     <div class="setting">
       <label>Device name</label><input id="myname" maxlength="60">
       <button class="ghost" id="savename">Save</button>

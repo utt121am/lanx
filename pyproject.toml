@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lanx"
+version = "3.0.0"
+description = "Fast, zero-dependency peer-to-peer LAN file sharing and chat"
+readme = "README.md"
+requires-python = ">=3.8"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: Communications :: File Sharing",
+]
+
+[project.scripts]
+lanx = "lanx_core.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["lanx_core*"]
+
+[tool.setuptools.package-data]
+lanx_core = ["ui/*"]

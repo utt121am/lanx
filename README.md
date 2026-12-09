@@ -8,7 +8,9 @@ Run LanX on your computers, connect devices over the LAN (or pair a phone by sca
 
 ## Features
 
-- **Zero external dependencies** — built entirely with the Python 3 standard library (`lanx.py`, `lanx_core/`, `ui/`).
+- **Zero external dependencies** — built entirely with the Python 3 standard library (`lanx.py`, `lanx_core/`).
+- **Dedicated OS Download Portal (Port `4444`)** — open `http://<lan-ip>:4444` from any device on the network to auto-detect its OS and download ready-to-use installers/bundles for **Windows**, **Linux** (`.deb`, `lanx.pyz` executable, `.tar.gz`, `.sh`), **macOS** (`.zip`, `.sh`), **Android** (`lanx-android.apk` + Termux), and **Python** (`.whl`, `.pyz`, `.zip`) without exposing your private host UI.
+- **Public, Private & Received File Sections** — uploaded files start in **Private** (**Remove** only); switch files to **Public** or **Selected** to unlock **Copy**, **Download**, and **Remove** alongside **Received** network files, with live upload progress and speed indicators.
 - **Automatic LAN discovery** — devices on the same network discover each other automatically via UDP broadcast and multicast (`239.255.42.99:45231`).
 - **Connected mesh & visibility control** — upload files into **My library** as `private`, `public`, or shared with `selected` users.
 - **Custom download path & folder browser** — choose a custom destination folder and filename before saving any file, browse/create folders directly from the web UI, set a default download folder in **Settings**, or stream directly in the browser (ideal for phones).
@@ -28,15 +30,26 @@ Run LanX on your computers, connect devices over the LAN (or pair a phone by sca
 - Firewall allowing:
   - **UDP `45231`** (device discovery)
   - **TCP `8321`** (web UI & file transfers; auto-increments if busy)
+  - **TCP `4444`** (optional dedicated LAN OS download portal; disable with `--no-portal`)
 
 ---
 
 ## Quick Start
 
-Clone or download this repository (keep `lanx.py`, `lanx_core/`, and `ui/` in the same folder) and run:
+### Run directly from source
+
+Clone or download this repository and run:
 
 ```bash
 python3 lanx.py
+```
+
+### Or install globally (`pip` / `pipx`)
+
+```bash
+pipx install .
+# or: pip install .
+lanx
 ```
 
 You will see output similar to:
@@ -44,15 +57,17 @@ You will see output similar to:
 ```text
   ==========================================================
   LanX v3.0 is running
-  Open this address: http://127.0.0.1:8321
+  Local UI:          http://127.0.0.1:8321
+  Remote admin URL:  http://192.168.1.12:8321/?unlock=...  (keep private)
+  OS Download Portal: http://192.168.1.12:4444  (fixed LAN download port)
   Device: my-laptop   LAN IP: 192.168.1.12   Passcode: (none)
-  Library folder: /path/to/LanX/received/library
-  Downloads folder: /path/to/LanX/received
+  Library folder:    /path/to/LanX/received/library
+  Downloads folder:  /path/to/LanX/received
   Press Ctrl+C to stop
   ==========================================================
 ```
 
-A browser tab opens automatically. Start LanX on a second device on the same network, or click **QR connect** in the header to pair a phone.
+Share the **OS Download Portal** URL (`http://<lan-ip>:4444`) with other computers on your network so they can pick their OS and download LanX directly. Start LanX on a second device, or click **QR connect** in the header to pair a phone.
 
 ---
 
@@ -63,10 +78,10 @@ A browser tab opens automatically. Start LanX on a second device on the same net
 - **Phone via QR code**: Click **QR connect** in the header and scan the QR code with your phone camera. The phone joins the network directly in its mobile browser.
 
 ### 2. Share files
-1. Drag and drop files onto **My library** (or click **Choose files** / **Choose folder**).
-2. Uploaded files start as `private`.
-3. Switch any file to **Public** (visible to all connected members) or **Selected users** (pick specific devices or paired phones).
-4. Downloaded files can also be re-shared into your library with the **Share** button under **Downloads**.
+1. Drag and drop files onto **My files** (or click **Choose files** / **Choose folder**); live upload progress, speed, and cancel controls appear while uploading.
+2. Uploaded files start in the **Private** section (**Remove** only).
+3. Switch any file to **Public** (or **Selected**) to move it to the **Public** section with **Copy**, **Download**, and **Remove** actions.
+4. Files shared by other devices appear under **Received** with **Copy**, **Download**, and **Remove** actions, and saved copies can be managed under **Saved downloads**.
 
 ### 3. Download to a chosen path
 1. Click **Download** on any file in **Network files**.
@@ -93,8 +108,10 @@ You can also change the device name, passcode, and default download folder at an
 | --- | --- | --- |
 | `--name NAME` | Hostname | Display name visible to other devices |
 | `--port PORT` | `8321` | HTTP web UI & transfer port (auto-increments up to +29 if busy) |
+| `--portal-port PORT` | `4444` | Dedicated public LAN OS download portal port |
+| `--no-portal` | `false` | Disable the dedicated LAN OS download portal |
 | `--discovery-port PORT` | `45231` | UDP discovery port (must match across all devices) |
-| `--downloads DIR` | `./received` | Base folder for `library/`, `.lanx_state.json`, and default downloads |
+| `--downloads DIR` | `./received` or `~/LanX` | Base folder for `library/`, `.lanx_state.json`, and default downloads |
 | `--passcode CODE` | `""` | Shared network passcode |
 | `--no-browser` | `false` | Do not open a browser tab automatically on startup |
 | `--verbose` | `false` | Log HTTP requests to stderr |
@@ -118,6 +135,7 @@ You can also change the device name, passcode, and default download folder at an
 ```text
 LanX/
 ├── lanx.py              CLI entrypoint
+├── pyproject.toml       PEP 621 package metadata for pip / pipx installation
 ├── lanx_core/
 │   ├── __init__.py      Package exports
 │   ├── config.py        Constants, validation patterns, DH parameters
@@ -127,22 +145,50 @@ LanX/
 │   ├── net.py           HTTP client helpers, discovery, gossip, janitor threads
 │   ├── transfer.py      Parallel chunked downloader and chat broadcaster
 │   ├── server.py        HTTP/1.1 server and route-dispatched API handlers
+│   ├── packager.py      Pure-Python OS bundle/installer builder (.deb, .whl, .zip, .sh, .ps1)
+│   ├── portal.py        Dedicated LAN OS download portal HTTP server (port 4444)
 │   ├── assets.py        Cached static UI asset loader
 │   ├── qr.py            Dependency-free QR SVG generator (Byte, ECC L, v1–v15)
-│   └── cli.py           Argument parsing and startup
-├── ui/
-│   ├── index.html       Web UI markup
-│   ├── style.css        Web UI dark/light theme styles
-│   └── app.js           Web UI client logic, polling, uploads, and modals
+│   ├── cli.py           Argument parsing and startup
+│   └── ui/
+│       ├── index.html   Main web UI markup
+│       ├── style.css    Dark/light theme styles (shared by main UI and portal)
+│       ├── app.js       Main web UI client logic
+│       ├── portal.html  OS Download Portal markup
+│       └── portal.js    OS detection & package download UI logic
+├── DOCS.md              Detailed architecture, UI, API, and packaging documentation
+├── releases/
+│   └── lanx-android.apk Signed Android APK (Wi-Fi discovery, upload & download)
+├── android/             Android Java app source & manifest
+├── scripts/
+│   ├── build_apk.py     Rebuilds & signs releases/lanx-android.apk via Android SDK
+│   └── build_executable.py Optional single-file zipapp / PyInstaller binary builder
 ├── tests/
-│   └── test_lanx.py     Unit, security, and integration tests (stdlib unittest)
+│   └── test_lanx.py     Unit, security, portal, and integration tests (stdlib unittest)
 ├── README.md            Project documentation
 └── .gitignore           Excludes __pycache__, received/, library/, and .lanx_state.json
 ```
 
 ---
 
+### Optional Standalone Executable
+
+Build a single-file executable in `dist/` (which the OS Download Portal automatically picks up and serves):
+
+```bash
+# Pure-Python single-file executable (dist/lanx.pyz, no extra tools)
+python3 scripts/build_executable.py --zipapp
+
+# Or native standalone binary (no Python needed on target machine, requires pyinstaller)
+pip install pyinstaller && python3 scripts/build_executable.py
+```
+
+---
+
 ## Troubleshooting
+
+- **Other devices on LAN cannot reach port `8321` / `4444`**: Allow the ports in your OS firewall (for example on Ubuntu/Debian: `sudo ufw allow 8321,4444/tcp && sudo ufw allow 45231/udp`) and ensure router client/AP isolation is disabled.
+- **`.deb` install**: Use `sudo dpkg -i lanx_3.0.0_all.deb` (or `sudo apt install ./lanx_3.0.0_all.deb`).
 
 - **No devices appear**: Ensure all devices are on the same Wi-Fi/LAN subnet, client/AP isolation is disabled on your router, passcodes match, and firewall rules allow UDP `45231` and TCP `8321`.
 - **Port already in use**: LanX automatically picks the next free port starting from `8321` — check the URL printed in the terminal.
