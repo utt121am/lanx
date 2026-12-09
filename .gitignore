@@ -1,17 +1,25 @@
-# Python bytecode & packaging builds
+# Python bytecode, virtualenvs & packaging builds
 __pycache__/
 *.py[cod]
 *$py.class
 *.egg-info/
+.pytest_cache/
+.venv/
+venv/
 build/
 dist/
 *.spec
+*.whl
+*.pyz
+*.deb
+*.idsig
+*.keystore
+*.jks
 
 # LanX runtime data, library & downloads
 received/
 library/
-.lanx_state.json
-.lanx_state.json.tmp
+.lanx_state.json*
 
 # OS & editor files
 .DS_Store

@@ -10,6 +10,21 @@ const ESC_MAP = {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ESC_MAP[c]);
 const safeVis = v => (v === 'public' || v === 'selected' || v === 'private') ? v : 'private';
 
+const ICON = {
+  copy: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+  check: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
+  dl: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>',
+  share: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>',
+  close: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+  connect: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>',
+  disconnect: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>',
+};
+
+let activeFileTab = 'public';
+let activeQrTab = 'pair', qrCountdownTimer = null, qrExpiresAt = 0;
+let internalCopy = false;
+
 function fmt(n){
   if(!n) return '0 B';
   const u = ['B','KB','MB','GB','TB'];
@@ -45,7 +60,9 @@ async function copyText(text, btn, toastMsg){
       document.body.appendChild(ta);
       ta.select();
       ta.setSelectionRange(0, text.length);
-      copied = document.execCommand('copy');
+      internalCopy = true;
+      try{ copied = document.execCommand('copy'); }
+      finally{ internalCopy = false; }
       ta.remove();
     }catch(e){}
   }
@@ -54,12 +71,13 @@ async function copyText(text, btn, toastMsg){
     return;
   }
   if(btn){
-    if(!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
-    btn.textContent = '✓ Copied!';
+    if(!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+    const hasTextSpan = Boolean(btn.querySelector('span'));
+    btn.innerHTML = hasTextSpan ? (ICON.check + '<span>Copied!</span>') : ICON.check;
     btn.classList.add('copied');
     clearTimeout(btn._copyTimer);
     btn._copyTimer = setTimeout(() => {
-      btn.textContent = btn.dataset.origLabel;
+      btn.innerHTML = btn.dataset.origHtml;
       btn.classList.remove('copied');
     }, 1800);
   }
@@ -169,7 +187,7 @@ function render(){
   const isHost = S.me.role === 'host';
   $('panel-connections').style.display = isHost ? '' : 'none';
   $('panel-downloads').style.display = isHost ? '' : 'none';
-  $('panel-settings').style.display = isHost ? '' : 'none';
+  $('settingsbtn').style.display = isHost ? '' : 'none';
   $('net-pathbar').style.display = isHost ? '' : 'none';
   $('qrbtn').style.display = isHost ? '' : 'none';
   $('secwarn').style.display = (isHost && !S.settings.has_passcode) ? '' : 'none';
@@ -177,9 +195,7 @@ function render(){
     const pUrl = 'http://' + S.me.ip + ':' + S.me.portal_port;
     const chip = $('portalchip');
     chip.style.display = '';
-    const label = 'Get LanX: :' + S.me.portal_port;
-    chip.dataset.origLabel = label;
-    if(!chip.classList.contains('copied')) chip.textContent = label;
+    if(!chip.classList.contains('copied')) $('portalportlabel').textContent = ':' + S.me.portal_port;
     chip.dataset.url = pUrl;
   }else{
     $('portalchip').style.display = 'none';
@@ -198,10 +214,10 @@ function render(){
   if(isHost && changed('nearby', S.nearby)){
     $('nearby').innerHTML = S.nearby.length ? S.nearby.map(d => {
       let button = '';
-      if(d.status === 'connected') button = '<button class="ghost" disabled>Connected</button>';
-      else if(d.status === 'outgoing') button = '<button class="ghost" disabled>Request sent</button>';
-      else if(d.status === 'incoming') button = '<button data-accept="' + esc(d.id) + '">Accept</button> <button class="tiny" data-reject="' + esc(d.id) + '">Reject</button>';
-      else button = '<button data-connect="' + esc(d.id) + '">Connect</button>';
+      if(d.status === 'connected') button = '<span class="badge public">Connected</span>';
+      else if(d.status === 'outgoing') button = '<span class="badge selected">Pending</span>';
+      else if(d.status === 'incoming') button = '<button class="ok icon-btn" data-accept="' + esc(d.id) + '" title="Accept">' + ICON.check + '</button> <button class="tiny icon-btn danger-icon" data-reject="' + esc(d.id) + '" title="Reject">' + ICON.close + '</button>';
+      else button = '<button class="icon-btn" data-connect="' + esc(d.id) + '" title="Connect">' + ICON.connect + '</button>';
       return '<div class="row"><span class="dot ' + (d.online ? '' : 'off') + '"></span>' +
         '<div class="info"><b>' + esc(d.name) + '</b><small>' + esc(d.ip) + ':' + esc(d.port) +
         (d.online ? '' : ' · offline') + '</small></div>' + button + '</div>';
@@ -213,17 +229,17 @@ function render(){
       '<div class="row"><span class="dot"></span><div class="info"><b>' + esc(u.name) + '</b>' +
       '<small>' + esc(u.kind) + '</small></div>' +
       (u.id === S.me.user_id ? '<span class="chip">you</span>' :
-        '<button class="tiny" data-disconnect="' + esc(u.id) + '">Disconnect</button>') + '</div>').join('')
+        '<button class="tiny icon-btn danger-icon" data-disconnect="' + esc(u.id) + '" title="Disconnect">' + ICON.disconnect + '</button>') + '</div>').join('')
       : '<div class="empty">No connections yet</div>';
   }
 
-  $('mycount').textContent = S.my_files.length ? S.my_files.length + ' files' : '';
+  $('mycount').textContent = (S.my_files.length + S.network_files.length) ? (S.my_files.length + S.network_files.length) + ' files' : '';
   if(changed('myfiles', [S.my_files, S.network])){
     const users = S.network.filter(u => u.id !== S.me.user_id);
     const pubFiles = S.my_files.filter(f => safeVis(f.visibility) !== 'private');
     const privFiles = S.my_files.filter(f => safeVis(f.visibility) === 'private');
-    $('pubcount').textContent = pubFiles.length ? pubFiles.length + ' files' : '';
-    $('privcount').textContent = privFiles.length ? privFiles.length + ' files' : '';
+    $('pubcount').textContent = String(pubFiles.length);
+    $('privcount').textContent = String(privFiles.length);
 
     const renderMyRow = (f, allowCopyDl) => {
       const vis = safeVis(f.visibility);
@@ -237,9 +253,9 @@ function render(){
         '<option value="public"' + (vis === 'public' ? ' selected' : '') + '>Public</option>' +
         '<option value="selected"' + (vis === 'selected' ? ' selected' : '') + '>Selected</option>' +
         '</select>' +
-        (allowCopyDl ? '<button class="tiny" data-copyurl="' + esc(f.id) + '">Copy</button>' +
-          '<button class="tiny" data-dlmy="' + esc(f.id) + '">Download</button>' : '') +
-        '<button class="tiny" data-delfile="' + esc(f.id) + '">Remove</button>' +
+        (allowCopyDl ? '<button class="tiny icon-btn" data-copyurl="' + esc(f.id) + '" title="Copy link" aria-label="Copy link">' + ICON.copy + '</button>' +
+          '<button class="tiny icon-btn" data-dlmy="' + esc(f.id) + '" title="Download" aria-label="Download">' + ICON.dl + '</button>' : '') +
+        '<button class="tiny icon-btn danger-icon" data-delfile="' + esc(f.id) + '" title="Remove" aria-label="Remove">' + ICON.trash + '</button>' +
         '</div></div>' +
         (allowCopyDl && vis === 'selected' ? '<div class="users">' + (users.length ? users.map(u =>
           '<label><input type="checkbox" data-sel="' + esc(f.id) + '" value="' + esc(u.id) + '" ' +
@@ -255,7 +271,7 @@ function render(){
       : '<div class="empty">No private files</div>';
   }
 
-  $('netfilecount').textContent = S.network_files.length ? S.network_files.length + ' files' : '';
+  $('netfilecount').textContent = String(S.network_files.length);
   if(changed('netfiles', S.network_files)){
     $('netfiles').innerHTML = S.network_files.length ? S.network_files.map(f => {
       const vis = safeVis(f.visibility);
@@ -266,9 +282,9 @@ function render(){
         ' · from ' + esc(f.owner_name) + ' · <span class="badge ' + vis + '">' + esc(vis) + '</span>' + err + '</small>' +
         (d && d.status === 'downloading' ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : '') + '</div>' +
         '<div class="row-actions">' +
-        '<button class="tiny" data-copyurl="' + esc(f.id) + '">Copy</button>' +
-        '<button data-dl="' + esc(f.id) + '" ' + (d && d.status === 'downloading' ? 'disabled' : '') + '>Download</button>' +
-        '<button class="tiny" data-hide="' + esc(f.id) + '">Remove</button>' +
+        '<button class="tiny icon-btn" data-copyurl="' + esc(f.id) + '" title="Copy link" aria-label="Copy link">' + ICON.copy + '</button>' +
+        '<button class="icon-btn" data-dl="' + esc(f.id) + '" ' + (d && d.status === 'downloading' ? 'disabled' : '') + ' title="Download" aria-label="Download">' + ICON.dl + '</button>' +
+        '<button class="tiny icon-btn danger-icon" data-hide="' + esc(f.id) + '" title="Remove" aria-label="Remove">' + ICON.trash + '</button>' +
         '</div></div>';
     }).join('') : '<div class="empty">No received files yet</div>';
   }
@@ -278,9 +294,9 @@ function render(){
       '<div class="row" style="flex-wrap:wrap"><div class="info"><b>' + esc(d.name) + '</b><small>' + fmt(d.size) +
       ' · from ' + esc(d.from) + (d.path ? ' · ' + esc(d.path) : '') + '</small></div>' +
       '<div class="row-actions">' +
-      (d.path ? '<button class="tiny" data-copypath="' + esc(d.path) + '">Copy</button>' : '') +
-      '<button class="tiny" data-share="' + esc(d.name) + '" data-path="' + esc(d.path || '') + '">Share</button>' +
-      '<button class="tiny" data-deldl="' + esc(d.name) + '" data-path="' + esc(d.path || '') + '">Remove</button>' +
+      (d.path ? '<button class="tiny icon-btn" data-copypath="' + esc(d.path) + '" title="Copy path" aria-label="Copy path">' + ICON.copy + '</button>' : '') +
+      '<button class="tiny icon-btn" data-share="' + esc(d.name) + '" data-path="' + esc(d.path || '') + '" title="Share to My files" aria-label="Share">' + ICON.share + '</button>' +
+      '<button class="tiny icon-btn danger-icon" data-deldl="' + esc(d.name) + '" data-path="' + esc(d.path || '') + '" title="Remove" aria-label="Remove">' + ICON.trash + '</button>' +
       '</div></div>').join('')
       : '<div class="empty">Nothing downloaded yet</div>';
   }
@@ -484,26 +500,26 @@ function renderUploads(){
     let btn = '';
     if(j.status === 'queued'){
       meta = fmt(j.size) + ' · Waiting in queue…';
-      btn = '<button class="tiny" data-upcancel="' + j.id + '">Cancel</button>';
+      btn = '<button class="tiny icon-btn danger-icon" data-upcancel="' + j.id + '" title="Cancel">' + ICON.close + '</button>';
     }else if(j.status === 'uploading'){
       const spd = j.speed > 0 ? ' · ' + fmt(j.speed) + '/s' : '';
       meta = fmt(j.loaded) + ' / ' + fmt(j.size) + ' · ' + pct + '%' + spd;
-      btn = '<button class="tiny" data-upcancel="' + j.id + '">Cancel</button>';
+      btn = '<button class="tiny icon-btn danger-icon" data-upcancel="' + j.id + '" title="Cancel">' + ICON.close + '</button>';
     }else if(j.status === 'processing'){
       meta = fmt(j.size) + ' · 100% · Finalizing & verifying…';
-      btn = '<button class="tiny" disabled>Saving…</button>';
+      btn = '<button class="tiny" disabled>…</button>';
     }else if(j.status === 'done'){
       meta = fmt(j.size) + ' · ✓ Uploaded';
       barCls = 'done';
-      btn = '<button class="tiny" data-updismiss="' + j.id + '">Dismiss</button>';
+      btn = '<button class="tiny icon-btn" data-updismiss="' + j.id + '" title="Dismiss">' + ICON.close + '</button>';
     }else if(j.status === 'cancelled'){
       meta = 'Cancelled';
       barCls = 'err';
-      btn = '<button class="tiny" data-updismiss="' + j.id + '">Dismiss</button>';
+      btn = '<button class="tiny icon-btn" data-updismiss="' + j.id + '" title="Dismiss">' + ICON.close + '</button>';
     }else{
       meta = '<span style="color:var(--danger)">' + esc(j.error || 'Upload failed') + '</span>';
       barCls = 'err';
-      btn = '<button class="tiny" data-updismiss="' + j.id + '">Dismiss</button>';
+      btn = '<button class="tiny icon-btn" data-updismiss="' + j.id + '" title="Dismiss">' + ICON.close + '</button>';
     }
     return '<div class="row"><div class="info"><b>' + esc(j.name) + '</b>' +
       '<small>' + meta + '</small>' +
@@ -658,6 +674,66 @@ $('drop').addEventListener('dragover', e => { e.preventDefault(); $('drop').clas
 $('drop').addEventListener('dragleave', () => $('drop').classList.remove('drag'));
 $('drop').addEventListener('drop', e => { e.preventDefault(); $('drop').classList.remove('drag'); addFiles(e.dataTransfer.files); });
 
+function saveTextToPrivate(rawText){
+  const text = String(rawText || '').trim();
+  if(!text) return;
+  const slug = text.slice(0, 28).replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
+  const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
+  const filename = (slug ? 'text_' + slug : 'note_' + stamp) + '.txt';
+  const file = new File([text], filename, {type: 'text/plain;charset=utf-8'});
+  addFiles([file]);
+}
+
+$('addnote').onclick = () => {
+  const val = $('textnote').value.trim();
+  if(!val){ toast('Type or paste text first'); $('textnote').focus(); return; }
+  $('textnote').value = '';
+  saveTextToPrivate(val);
+};
+$('textnote').addEventListener('keydown', e => {
+  if(e.key === 'Enter'){
+    e.preventDefault();
+    $('addnote').click();
+  }
+});
+$('pastenote').onclick = async () => {
+  if(navigator.clipboard && navigator.clipboard.readText && window.isSecureContext){
+    try{
+      const clip = await navigator.clipboard.readText();
+      if(clip && clip.trim()){
+        saveTextToPrivate(clip);
+        return;
+      }
+    }catch(e){}
+  }
+  const val = $('textnote').value.trim();
+  if(val){
+    $('textnote').value = '';
+    saveTextToPrivate(val);
+  }else{
+    $('textnote').focus();
+    toast('Press Ctrl+V in the text box, then click +');
+  }
+};
+
+document.addEventListener('copy', () => {
+  if(internalCopy) return;
+  const toggle = $('autocopy');
+  if(!toggle || !toggle.checked) return;
+  let selected = '';
+  const active = document.activeElement;
+  if(active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')
+      && typeof active.selectionStart === 'number'){
+    selected = active.value.substring(active.selectionStart, active.selectionEnd);
+  }else{
+    const sel = window.getSelection();
+    selected = sel ? sel.toString() : '';
+  }
+  if(selected && selected.trim()){
+    saveTextToPrivate(selected);
+  }
+});
+
 $('myname').addEventListener('input', () => { nameEdited = true; });
 $('savename').onclick = async () => { nameEdited = false; await api('/api/settings', {name: $('myname').value.trim()}); toast('Name saved'); poll(); };
 $('savepass').onclick = async () => {
@@ -676,19 +752,97 @@ $('chatsend').onclick = async () => {
 };
 $('chattext').addEventListener('keydown', e => { if(e.key === 'Enter') $('chatsend').click(); });
 
-$('qrbtn').onclick = async () => {
+function stopQrTimer(){
+  if(qrCountdownTimer){
+    clearInterval(qrCountdownTimer);
+    qrCountdownTimer = null;
+  }
+}
+
+function startQrCountdown(){
+  stopQrTimer();
+  const update = () => {
+    const left = Math.max(0, Math.round((qrExpiresAt - Date.now()) / 1000));
+    const m = Math.floor(left / 60);
+    const s = String(left % 60).padStart(2, '0');
+    $('qrexpire').textContent = left > 0 ? ('Single-use · ' + m + ':' + s) : 'Expired — refresh';
+    if(left <= 0) stopQrTimer();
+  };
+  update();
+  qrCountdownTimer = setInterval(update, 1000);
+}
+
+async function loadQrTab(tab){
+  activeQrTab = tab;
+  $('qrtabs').querySelectorAll('button[data-qrtab]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.qrtab === activeQrTab);
+  });
+  $('qrwifi').textContent = 'Wi-Fi: ' + (S ? S.me.ip : 'LAN');
+
+  if(activeQrTab === 'portal'){
+    stopQrTimer();
+    const portalPort = (S && S.me.portal_port) ? S.me.portal_port : 4444;
+    const portalUrl = 'http://' + (S ? S.me.ip : location.hostname) + ':' + portalPort;
+    qrUrl = portalUrl;
+    $('qrdesc').textContent = 'Scan to open the Download Page (Android APK, Windows, Linux, macOS).';
+    $('qrexpire').textContent = 'Port :' + portalPort + ' · Public LAN';
+    $('qrrefresh').style.display = 'none';
+    const img = document.createElement('img');
+    img.alt = 'Portal QR code';
+    img.src = '/api/qr.svg?text=' + encodeURIComponent(portalUrl);
+    img.onerror = () => toast('Could not load QR image');
+    $('qrwrap').replaceChildren(img);
+    $('qrlink').textContent = portalUrl;
+    $('qrlink').title = portalUrl;
+    return;
+  }
+
+  $('qrdesc').textContent = 'Scan with your phone camera to join LanX immediately.';
+  $('qrrefresh').style.display = '';
+  $('qrlink').textContent = 'Generating...';
   const r = await api('/api/qr', {});
   if(!r.url){ toast(r.error || 'Could not create QR'); return; }
   qrUrl = r.url;
   const img = document.createElement('img');
-  img.alt = 'QR code';
+  img.alt = 'Pair QR code';
   img.src = r.svg ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(r.svg) : '/api/qr.svg?text=' + encodeURIComponent(r.url);
   img.onerror = () => toast('Could not load QR image');
   $('qrwrap').replaceChildren(img);
   $('qrlink').textContent = r.url;
+  $('qrlink').title = r.url;
+  qrExpiresAt = Date.now() + 600000;
+  startQrCountdown();
+}
+
+$('qrbtn').onclick = () => {
+  const hasPortal = Boolean(S && S.me && S.me.portal_port);
+  const portalTabBtn = $('qrtabs').querySelector('[data-qrtab="portal"]');
+  if(portalTabBtn) portalTabBtn.style.display = hasPortal ? '' : 'none';
   $('qrmodal').style.display = 'flex';
+  loadQrTab('pair');
 };
-bindModalClose('qrmodal', 'qrclose');
+$('qrtabs').onclick = e => {
+  const b = e.target.closest('button[data-qrtab]');
+  if(b) loadQrTab(b.dataset.qrtab);
+};
+$('qrrefresh').onclick = () => loadQrTab('pair');
+bindModalClose('settingsmodal', 'settingsclose');
+$('settingsbtn').onclick = () => { $('settingsmodal').style.display = 'flex'; };
+
+$('filetabs').onclick = e => {
+  const b = e.target.closest('button[data-ftab]');
+  if(!b) return;
+  activeFileTab = b.dataset.ftab;
+  $('filetabs').querySelectorAll('button[data-ftab]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.ftab === activeFileTab);
+  });
+  $('tab-public').style.display = activeFileTab === 'public' ? '' : 'none';
+  $('tab-private').style.display = activeFileTab === 'private' ? '' : 'none';
+  $('tab-received').style.display = activeFileTab === 'received' ? '' : 'none';
+};
+
+$('qrclose').onclick = () => { stopQrTimer(); $('qrmodal').style.display = 'none'; };
+$('qrmodal').onclick = e => { if(e.target === $('qrmodal')){ stopQrTimer(); $('qrmodal').style.display = 'none'; } };
 $('qrcopy').onclick = () => { copyText(qrUrl, $('qrcopy'), '✓ QR link copied to clipboard'); };
 $('portalchip').onclick = () => {
   const u = $('portalchip').dataset.url;
