@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # LanX
 
 Fast, zero-dependency peer-to-peer file sharing and chat over your local network (LAN / Wi-Fi). No internet, no cloud, no account, no `pip install` — just Python 3.
@@ -139,5 +138,3 @@ LanX/
 
 LanX is intended for **trusted local networks**. The shared passcode isolates discovery and peer API endpoints, but HTTP and UDP traffic on the LAN is unencrypted. Do not use LanX on untrusted public networks.
 =======
-# lanx
->>>>>>> b6273f841216fc27a7e85e33b7618e8c7e9f969f
