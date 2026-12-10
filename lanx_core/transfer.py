@@ -150,7 +150,13 @@ def download_file(state, fid, uid, dest_dir=None, dest_name=None):
 
 def broadcast_chat(state, text, sender_label="me"):
     with state.lock:
-        state.chat.append({"from": sender_label, "text": text, "time": time.time(), "mine": True})
+        state.chat.append({
+            "from": sender_label,
+            "from_id": state.device_id,
+            "text": text,
+            "time": time.time(),
+            "mine": True,
+        })
         targets = []
         for peer_id in state.connections:
             user = state.known.get(peer_id) or state.nearby.get(peer_id)

@@ -155,36 +155,16 @@ class TestLanXSecurityAndMesh(unittest.TestCase):
         st_xs, _, _ = http_req(self.state_a.port, "GET", "/app.js", headers={"Sec-Fetch-Site": "cross-site"})
         self.assertEqual(st_xs, 403)
 
-    def test_unlock_rate_limit_and_qr_revocation(self):
-        for _ in range(10):
-            st, _, _ = http_req(self.state_a.port, "POST", "/api/unlock", {"secret": "wrong"})
-            self.assertEqual(st, 403)
-        st, _, _ = http_req(self.state_a.port, "POST", "/api/unlock", {"secret": self.state_a.admin_secret})
-        self.assertEqual(st, 429)
-        self.state_a.auth_failures.clear()
-        st, hdrs, _ = http_req(self.state_a.port, "POST", "/api/unlock", {"secret": self.state_a.admin_secret})
+    def test_no_auth_open_access(self):
+        # No-auth mode: UI/API should be directly usable without unlock/session.
+        st, _, data = http_req(self.state_a.port, "GET", "/api/state")
         self.assertEqual(st, 200)
-        self.assertIn("lanx_sess=", hdrs.get("Set-Cookie", ""))
+        state = json.loads(data)
+        self.assertEqual(state["me"]["role"], "host")
 
-        st, _, data = http_req(self.state_a.port, "POST", "/api/qr", {})
+        st, _, _ = http_req(self.state_a.port, "POST", "/api/settings", {"name": "open-node"})
         self.assertEqual(st, 200)
-        token = json.loads(data)["url"].split("token=")[1].split("&")[0]
-        st, hdrs, _ = http_req(self.state_a.port, "POST", "/api/qr-connect", {
-            "device": self.state_a.device_id, "token": token, "name": "MyPhone"
-        })
-        self.assertEqual(st, 200)
-        phone_cookie = hdrs["Set-Cookie"].split(";")[0]
-        phone_uid, phone_role = self.state_a.verify_session(phone_cookie.split("=", 1)[1])
-        self.assertEqual(phone_role, "phone")
-
-        st, _, _ = http_req(self.state_a.port, "POST", "/api/settings", {"name": "pwn"}, headers={"Cookie": phone_cookie})
-        self.assertEqual(st, 403)
-        st, _, _ = http_req(self.state_a.port, "GET", "/api/fs/list", headers={"Cookie": phone_cookie})
-        self.assertEqual(st, 403)
-
-        st, _, _ = http_req(self.state_a.port, "POST", "/connection/remove", {"id": phone_uid})
-        self.assertEqual(st, 200)
-        self.assertEqual(self.state_a.verify_session(phone_cookie.split("=", 1)[1]), (None, None))
+        self.assertEqual(self.state_a.name, "open-node")
 
     def test_dh_handshake_replay_impersonation_and_gossip(self):
         pair_key_ab = self._connect_a_to_b()

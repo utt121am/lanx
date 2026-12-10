@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
 
-let S = null, nameEdited = false, dirEdited = false, qrUrl = '';
+let S = null, nameEdited = false, dirEdited = false, publicHostEdited = false, qrUrl = '';
 let selectedUsers = {}, lastDlKey = '', lastChatKey = '', firstPoll = true;
 let cache = {}, pendingDlId = '', dirBrowserPath = '', dirBrowserCb = null;
 let dirParentPath = null, polling = false;
@@ -21,7 +21,7 @@ const ICON = {
   disconnect: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>',
 };
 
-let activeFileTab = 'public';
+let activeFileTab = 'private';
 let activeQrTab = 'pair', qrCountdownTimer = null, qrExpiresAt = 0;
 let internalCopy = false;
 
@@ -114,52 +114,24 @@ $('theme').onclick = () => {
   localStorage.setItem('lanx-theme', on ? 'light' : 'dark');
 };
 
-// Deep links: QR connect (phone) or remote admin unlock, then clean the URL.
+// Deep link: QR connect (phone), then clean the URL.
 const params = new URLSearchParams(location.search);
-if(params.has('unlock')){
-  const sec = params.get('unlock');
-  history.replaceState({}, '', location.pathname);
-  api('/api/unlock', {secret: sec}).then(r => {
-    if(r.ok){ $('authmodal').style.display = 'none'; toast('Admin session unlocked'); }
-    else toast(r.error || 'Unlock failed');
-    poll();
-  });
-}else if(params.has('connect') && params.has('token')){
+if(params.has('connect') && params.has('token')){
   const dev = params.get('connect'), tok = params.get('token'), nm = params.get('name') || 'Phone';
   history.replaceState({}, '', location.pathname);
   api('/api/qr-connect', {device: dev, token: tok, name: nm}).then(r => {
-    if(r.ok){ $('authmodal').style.display = 'none'; toast('Connected to ' + nm); }
+    if(r.ok){ toast('Connected to ' + nm); }
     else toast(r.error || 'Could not connect');
     poll();
   });
 }
-
-$('unlockbtn').onclick = async () => {
-  const sec = $('unlocksecret').value.trim();
-  if(!sec) return;
-  const r = await api('/api/unlock', {secret: sec});
-  if(r.ok){
-    $('unlocksecret').value = '';
-    $('authmodal').style.display = 'none';
-    toast('Admin session unlocked');
-    poll();
-  }else{
-    toast(r.error || 'Unlock failed');
-  }
-};
-$('unlocksecret').addEventListener('keydown', e => { if(e.key === 'Enter') $('unlockbtn').click(); });
 
 async function poll(){
   if(polling) return;
   polling = true;
   try{
     const res = await api('/api/state');
-    if(res._status === 401){
-      $('authmodal').style.display = 'flex';
-      return;
-    }
     if(res._status && res._status >= 400) return;
-    $('authmodal').style.display = 'none';
     S = res;
     const dl0 = S.downloads[0];
     const dlKey = dl0 ? (dl0.path || dl0.name) + '|' + dl0.time : '';
@@ -205,11 +177,41 @@ function render(){
     if(!nameEdited && $('myname').value !== S.settings.name) $('myname').value = S.settings.name;
     $('passstatus').textContent = S.settings.has_passcode ? 'Passcode active' : 'No passcode set (open LAN)';
     if(!dirEdited && $('dldir').value !== S.settings.downloads_dir) $('dldir').value = S.settings.downloads_dir;
+    if($('netmode') && $('netmode').value !== S.settings.network_mode) $('netmode').value = S.settings.network_mode || 'lan';
+    if($('wanprofile') && $('wanprofile').value !== (S.settings.wan_profile || 'private_p2p')) $('wanprofile').value = S.settings.wan_profile || 'private_p2p';
+    if($('publichost') && !publicHostEdited && $('publichost').value !== (S.settings.public_host || '')) $('publichost').value = S.settings.public_host || '';
     $('savepath').textContent = S.settings.downloads_dir;
     $('savepath').title = S.settings.downloads_dir;
+    const wanMode = (S.settings.network_mode || 'lan') === 'wan';
+    const pubUrl = (S.settings.wan_profile || 'private_p2p') === 'public_url';
+    if($('wanprofilefield')) $('wanprofilefield').style.display = wanMode ? '' : 'none';
+    if($('publichostfield')) $('publichostfield').style.display = (wanMode && pubUrl) ? '' : 'none';
+    if($('wanprofilehint')) $('wanprofilehint').textContent = pubUrl
+      ? 'Public URL: run behind Cloudflare Tunnel/reverse proxy (HTTPS). Set Public host and share /public/file links.'
+      : 'Private P2P: connect devices over Tailscale/VPN by reachable IP:port. Files transfer via LanX peer connection.';
   }
-  $('meinfo').innerHTML = '<b>' + esc(S.me.name) + '</b> · ' + esc(S.me.ip) + ':' + esc(S.me.port);
+  const mode = (S.me.network_mode || 'lan');
+  const isWan = mode === 'wan';
+  const wanProfile = (S.me.wan_profile || 'private_p2p');
+  const isPublicUrl = wanProfile === 'public_url';
+  const modeLabel = !isWan ? 'LAN / Direct P2P' : (isPublicUrl ? 'WAN / Public URL' : 'WAN / Private P2P');
+  $('meinfo').innerHTML = '<b>' + esc(S.me.name) + '</b> · ' + esc(S.me.ip) + ':' + esc(S.me.port) + ' · ' + esc(modeLabel);
   $('netcount').textContent = S.network.length + ' connected';
+  if($('modechip')) $('modechip').textContent = modeLabel;
+  if($('modehint')) $('modehint').textContent = !isWan
+    ? 'LAN mode: UDP discovery auto-finds devices on the same Wi-Fi for direct P2P transfer.'
+    : (isPublicUrl
+      ? 'WAN Public URL: files stay local. Set Public host (Cloudflare Tunnel/HTTPS), then copy a public download link from a Public file.'
+      : 'WAN Private P2P: use Tailscale/VPN reachable IP. Add device address, then Connect for direct P2P transfer.');
+  if($('wanbox')) $('wanbox').style.display = isWan ? '' : 'none';
+  const peerAddr = $('peeraddr');
+  if(peerAddr) peerAddr.placeholder = isPublicUrl
+    ? 'Optional: add peer by address (VPN/Tailscale IP:port)'
+    : 'Add device address: 100.x.y.z:8321 or host:8321';
+  const wanTip = document.querySelector('#wanbox small');
+  if(wanTip) wanTip.innerHTML = isPublicUrl
+    ? 'Public URL: set <b>Public host/domain</b> in Settings (Cloudflare Tunnel to <code>127.0.0.1:8321</code> recommended). Make file <b>Public</b>, copy link, share it. Recipient downloads via HTTPS/link.'
+    : 'Private P2P: connect both devices via <b>Tailscale/VPN</b>, add peer IP:port, then Connect. File transfer stays P2P through LanX.';
 
   if(isHost && changed('nearby', S.nearby)){
     $('nearby').innerHTML = S.nearby.length ? S.nearby.map(d => {
@@ -244,6 +246,7 @@ function render(){
     const renderMyRow = (f, allowCopyDl) => {
       const vis = safeVis(f.visibility);
       const sel = selectedUsers[f.id] || f.selected || [];
+      const wanMode = S && S.me && S.me.network_mode === 'wan';
       return '<div style="padding:8px 0;border-bottom:1px solid var(--line)">' +
         '<div class="row" style="border:0;padding:0;flex-wrap:wrap"><div class="info"><b>' + esc(f.name) + '</b>' +
         '<small>' + fmt(f.size) + ' · <span class="badge ' + vis + '">' + esc(vis) + '</span></small></div>' +
@@ -253,7 +256,7 @@ function render(){
         '<option value="public"' + (vis === 'public' ? ' selected' : '') + '>Public</option>' +
         '<option value="selected"' + (vis === 'selected' ? ' selected' : '') + '>Selected</option>' +
         '</select>' +
-        (allowCopyDl ? '<button class="tiny icon-btn" data-copyurl="' + esc(f.id) + '" title="Copy link" aria-label="Copy link">' + ICON.copy + '</button>' +
+        (allowCopyDl ? '<button class="tiny icon-btn" data-sharelink="' + esc(f.id) + '" title="' + (wanMode ? 'Copy public WAN download link' : 'Copy share link') + '" aria-label="Copy share link">' + ICON.copy + '</button>' +
           '<button class="tiny icon-btn" data-dlmy="' + esc(f.id) + '" title="Download" aria-label="Download">' + ICON.dl + '</button>' : '') +
         '<button class="tiny icon-btn danger-icon" data-delfile="' + esc(f.id) + '" title="Remove" aria-label="Remove">' + ICON.trash + '</button>' +
         '</div></div>' +
@@ -305,8 +308,8 @@ function render(){
     const log = $('chatlog');
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 24;
     log.innerHTML = S.chat.length ? S.chat.map(m =>
-      '<div class="msg ' + (m.mine ? 'mine' : '') + '"><span class="tag">' + esc(m.from) + ':</span> ' + esc(m.text) + '</div>').join('')
-      : '<div class="empty">No messages yet</div>';
+      '<div class="msg ' + (m.mine ? 'mine' : '') + '"><span class="tag">' + esc(m.mine ? 'You' : (m.from || 'Peer')) + '</span><div>' + esc(m.text) + '</div></div>'
+    ).join('') : '<div class="empty">No messages yet</div>';
     if(atBottom) log.scrollTop = log.scrollHeight;
   }
 }
@@ -325,11 +328,34 @@ $('network').onclick = e => {
   if(b) api('/connection/remove', {id: b.dataset.disconnect}).then(() => { toast('Disconnected'); poll(); });
 };
 
+$('addpeerbtn').onclick = async () => {
+  const addr = $('peeraddr').value.trim();
+  if(!addr) return;
+  $('addpeerbtn').disabled = true;
+  const r = await api('/api/peer/add', {address: addr});
+  $('addpeerbtn').disabled = false;
+  if(r.ok){
+    $('peeraddr').value = '';
+    toast('Device found: ' + (r.peer && r.peer.name ? r.peer.name : addr) + '. Click Connect.');
+    poll();
+  }else{
+    toast(r.error || 'Could not add device');
+  }
+};
+$('peeraddr').addEventListener('keydown', e => { if(e.key === 'Enter') $('addpeerbtn').click(); });
+
 function fileStreamUrl(fid){
   return location.origin + '/api/file/stream?id=' + encodeURIComponent(fid);
 }
 
-$('myfiles').onclick = e => {
+$('myfiles').onclick = async e => {
+  const shareBtn = e.target.closest('[data-sharelink]');
+  if(shareBtn){
+    const r = await api('/api/file/share-link', {id: shareBtn.dataset.sharelink});
+    if(r.ok && r.url) copyText(r.url, shareBtn, '✓ Download link copied');
+    else toast(r.error || 'Could not create link');
+    return;
+  }
   const copyBtn = e.target.closest('[data-copyurl]');
   if(copyBtn){
     copyText(fileStreamUrl(copyBtn.dataset.copyurl), copyBtn, '✓ File link copied');
@@ -479,6 +505,39 @@ $('pickdldir').onclick = () => openDirBrowser(S.settings.downloads_dir, saveDefa
 $('browsedldir').onclick = () => openDirBrowser($('dldir').value || S.settings.downloads_dir, p => { $('dldir').value = p; dirEdited = true; });
 $('dldir').addEventListener('input', () => { dirEdited = true; });
 $('savedldir').onclick = () => saveDefaultDir($('dldir').value);
+$('savenetmode').onclick = async () => {
+  const mode = $('netmode').value;
+  const r = await api('/api/settings', {network_mode: mode});
+  if(r.ok){ toast('Network mode saved: ' + (r.network_mode || mode).toUpperCase() + ' (restart recommended)'); poll(); }
+  else toast(r.error || 'Could not save mode');
+};
+$('savewanprofile').onclick = async () => {
+  const wan_profile = $('wanprofile').value;
+  const r = await api('/api/settings', {wan_profile});
+  if(r.ok){ toast('WAN profile saved: ' + (r.wan_profile || wan_profile)); poll(); }
+  else toast(r.error || 'Could not save WAN profile');
+};
+$('savepublichost').onclick = async () => {
+  const host = $('publichost').value.trim();
+  const r = await api('/api/settings', {public_host: host});
+  if(r.ok){ publicHostEdited = false; $('publichost').value = r.public_host || ''; toast('Public host saved'); poll(); }
+  else toast(r.error || 'Could not save public host');
+};
+$('publichost').addEventListener('input', () => { publicHostEdited = true; });
+$('netmode').addEventListener('change', () => {
+  const wanMode = $('netmode').value === 'wan';
+  if($('wanprofilefield')) $('wanprofilefield').style.display = wanMode ? '' : 'none';
+  const pubUrl = $('wanprofile') && $('wanprofile').value === 'public_url';
+  if($('publichostfield')) $('publichostfield').style.display = (wanMode && pubUrl) ? '' : 'none';
+});
+$('wanprofile').addEventListener('change', () => {
+  const wanMode = $('netmode').value === 'wan';
+  const pubUrl = $('wanprofile').value === 'public_url';
+  if($('publichostfield')) $('publichostfield').style.display = (wanMode && pubUrl) ? '' : 'none';
+  if($('wanprofilehint')) $('wanprofilehint').textContent = pubUrl
+    ? 'Public URL: run behind Cloudflare Tunnel/reverse proxy (HTTPS). Set Public host and share /public/file links.'
+    : 'Private P2P: connect devices over Tailscale/VPN by reachable IP:port. Files transfer via LanX peer connection.';
+});
 
 function renderUploads(){
   const box = $('uploads');
@@ -819,13 +878,13 @@ $('qrbtn').onclick = () => {
   const portalTabBtn = $('qrtabs').querySelector('[data-qrtab="portal"]');
   if(portalTabBtn) portalTabBtn.style.display = hasPortal ? '' : 'none';
   $('qrmodal').style.display = 'flex';
-  loadQrTab('pair');
+  loadQrTab(hasPortal ? 'portal' : 'pair');
 };
 $('qrtabs').onclick = e => {
   const b = e.target.closest('button[data-qrtab]');
   if(b) loadQrTab(b.dataset.qrtab);
 };
-$('qrrefresh').onclick = () => loadQrTab('pair');
+$('qrrefresh').onclick = () => loadQrTab(activeQrTab);
 bindModalClose('settingsmodal', 'settingsclose');
 $('settingsbtn').onclick = () => { $('settingsmodal').style.display = 'flex'; };
 
@@ -843,10 +902,14 @@ $('filetabs').onclick = e => {
 
 $('qrclose').onclick = () => { stopQrTimer(); $('qrmodal').style.display = 'none'; };
 $('qrmodal').onclick = e => { if(e.target === $('qrmodal')){ stopQrTimer(); $('qrmodal').style.display = 'none'; } };
-$('qrcopy').onclick = () => { copyText(qrUrl, $('qrcopy'), '✓ QR link copied to clipboard'); };
+$('qrcopy').onclick = () => { copyText(qrUrl, $('qrcopy'), '✓ Link copied to clipboard'); };
 $('portalchip').onclick = () => {
   const u = $('portalchip').dataset.url;
-  if(u) copyText(u, $('portalchip'), '✓ Portal URL copied: ' + u);
+  if(u) window.location.href = u;
+};
+$('homelink').onclick = e => {
+  e.preventDefault();
+  window.location.href = 'http://127.0.0.1:8321/';
 };
 
 poll();

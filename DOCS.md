@@ -68,12 +68,45 @@ LanX/
 
 | Protocol / Port | Constant | Purpose |
 | --- | --- | --- |
-| **UDP `45231`** | `DEFAULT_DISCOVERY_PORT` | Peer discovery beacons every `2.0s` via broadcast (`255.255.255.255` + `/24` subnet) and multicast (`239.255.42.99`) |
+| **UDP `45231`** | `DEFAULT_DISCOVERY_PORT` | **LAN mode only.** Peer discovery beacons every `2.0s` via broadcast (`255.255.255.255` + `/24` subnet) and multicast (`239.255.42.99`) |
 | **TCP `8321`** | `DEFAULT_HTTP_PORT` | Main LanX web UI, peer gossip, chat, and file transfers (auto-increments up to +29 if busy, skipping the portal port) |
-| **TCP `4444`** | `DEFAULT_PORTAL_PORT` | Dedicated public LAN **OS Download Portal** (fixed port; falls back to `4445..4473` or ephemeral `0` if already taken) |
+| **TCP `4444`** | `DEFAULT_PORTAL_PORT` | Dedicated public **OS Download Portal** (fixed port; falls back to `4445..4473` or ephemeral `0` if already taken) |
+
+### Network Model (target UX)
+
+```text
+LanX
+                    |
+          +---------+---------+
+          |                   |
+         LAN                 WAN
+          |                   |
+    UDP Discovery       +-----+------+
+          |             |            |
+     Direct P2P      Public URL    Private P2P
+                        |            |
+                  Cloudflare     Tailscale
+                    Tunnel           (VPN)
+                        |
+                   HTTPS
+                        |
+                  File Download
+```
+
+### Network Modes (implemented)
+- **LAN (default, Direct P2P):** UDP discovery is active (`discovery_sender`/`discovery_receiver`). Nearby devices auto-appear and connect via existing DH handshake.
+- **WAN / Private P2P (Tailscale/VPN):** UDP discovery is disabled at startup. User adds peer by reachable address (`POST /api/peer/add`, UI “Add device address”), then connects normally. File transfer stays direct P2P through LanX peer connection.
+- **WAN / Public URL (Cloudflare Tunnel/HTTPS):** UDP discovery also off (WAN mode). File stays local in host library. Owner makes file Public/Selected and copies a token-gated public link (`POST /api/file/share-link` -> `GET /public/file?...`). Recipient downloads via browser/HTTPS through tunnel/reverse proxy. Recipient does **not** need LanX installed.
+- **Public host:** Optional `--public-host` / Settings value used for Host-header allowlisting and for generating share/QR URLs. For Cloudflare Tunnel, set this to tunnel domain (e.g. `xxx.trycloudflare.com`).
+
+### Important implementation notes
+- `network_mode` is persisted (`lan`/`wan`). `wan_profile` is persisted (`private_p2p`/`public_url`) for UI/flow guidance.
+- Changing LAN/WAN mode is saved immediately but **restart is recommended** because discovery threads are started/stopped only at process startup (`lanx_core/cli.py`).
+- Public URL download is independent of LanX peer installation; Private P2P requires LanX on both peers (or compatible peer API).
+
 
 ### Background Threads (`lanx_core/net.py`)
-1. **`discovery_sender` / `discovery_receiver`**: Broadcasts signed discovery beacons (`id`, `name`, `port`, `ts`, `nonce`, `sig`) and records valid nearby peers. Nearby peers expire after `PEER_TIMEOUT = 7.0s`.
+1. **`discovery_sender` / `discovery_receiver`** (LAN mode): Broadcasts signed discovery beacons (`id`, `name`, `port`, `ts`, `nonce`, `sig`) and records valid nearby peers. Nearby peers expire after `PEER_TIMEOUT = 7.0s`.
 2. **`gossip_loop`**: Every `GOSSIP_INTERVAL = 3.0s`, sends signed `POST /gossip` updates to connected peers with known members, neighbor adjacency, deletion tombstones (`TOMBSTONE_TTL = 3600s`), and catalog entries visible to each peer.
 3. **`janitor`**: Runs every `5.0s` to prune expired nearby peers, stale remote catalog/member entries (`INFO_TTL = 90s`), expired QR tokens, pending DH handshakes, seen replay nonces, rate-limit history, and finished download jobs.
 
@@ -82,16 +115,20 @@ LanX/
 ## Web UI Sections & Controls
 
 ### 1. My files (Left Side — `#panel-library`)
+- **Tabs (order):** **Private** (default) → **Public** → **Received**.
 - **Upload Area**: Drag-and-drop or click **Choose files** / **Choose folder**.
 - **Live Upload Queue (`#uploads`)**:
   - Uploads run in a bounded pool of up to **3 concurrent transfers** (`XMLHttpRequest` to `POST /api/upload`).
   - Displays uploaded/total bytes, percentage, transfer speed (`MB/s`), **`Finalizing & verifying…`** during server SHA-256 hashing, **Cancel** (`xhr.abort()`), server error reporting, and **Dismiss**.
-- **Public Section (`#pubfiles`)**:
-  - Displays your `public` and `selected` files.
-  - Controls: Visibility selector (`Private` / `Public` / `Selected` + per-device checkboxes), **`Copy`** (copies `/api/file/stream?id=...`), **`Download`** (Save to path or Download in browser), and **`Remove`** (`POST /api/file/delete`).
 - **Private Section (`#privfiles`)**:
   - Displays your `private` files (all newly uploaded files start here).
-  - Controls: Visibility selector (to move a file to `Public` or `Selected` when ready) and **`Remove`** only (**Copy** and **Download** are disabled/hidden for Private files).
+  - Controls: Visibility selector (to move a file to `Public` or `Selected` when ready) and **`Remove`** only (no public share link / download actions for private files).
+- **Public Section (`#pubfiles`)**:
+  - Displays your `public` and `selected` files.
+  - Controls: Visibility selector (`Private` / `Public` / `Selected` + per-device checkboxes), **`Copy link`** (creates/copies a token-gated public download link via `POST /api/file/share-link`), **`Download`** (Save to path or Download in browser), and **`Remove`** (`POST /api/file/delete`).
+  - Public share links download via `GET /public/file?id=...&token=...&name=...` (no LanX session). The file must not be private.
+- **Received (`#tab-received`)**:
+  - Shows files shared by connected peers (with copy/download/hide actions as before).
 
 ### 2. Received (Right Side — `#panel-shared` / `#netfiles`)
 - Displays files shared with you by connected devices on the network.
@@ -99,10 +136,13 @@ LanX/
 - Controls on every received file: **`Copy`**, **`Download`** (with live progress bar during parallel chunk downloads), and **`Remove`** (`POST /api/file/hide`).
 
 ### 3. Devices, Chat, Saved Downloads & Settings
-- **Devices (`#panel-connections`)**: Lists nearby discovered devices (`Connect` / `Accept` / `Reject`) and currently connected members (`Disconnect` revokes both peers and QR-paired phones).
-- **Chat**: Real-time broadcast messaging across connected peers (`maxlength=500`).
+- **Devices (`#panel-connections`)**: Shows mode chip (`LAN`/`WAN`) and context hint.
+  - **LAN mode:** lists nearby auto-discovered devices (`Connect` / `Accept` / `Reject`).
+  - **WAN mode:** shows manual address box (`Add device by address` -> `POST /api/peer/add`) because UDP discovery is not used.
+  - Connected members list supports `Disconnect` (revokes peer/QR-paired phone session mapping as applicable).
+- **Chat**: Real-time broadcast messaging across connected peers (`maxlength=500`). UI aligns your own messages to the right (`You`) and peer messages to the left; message ownership is based on sender device id (`from_id`).
 - **Saved downloads (`#panel-downloads`, host only)**: Lists files saved locally with **`Copy`** (local path), **`Share`** (copies into `My files` as private), and **`Remove`** (`POST /api/download/delete`).
-- **Settings (`#panel-settings`, host only)**: Edit device display name, set/clear the shared network passcode, and browse/save the default download folder.
+- **Settings (`#panel-settings`, host only)**: Edit device display name, set/clear shared network passcode, browse/save default download folder, set **Network mode** (`lan`/`wan`), and set **Public host/domain** (used for share/QR URLs and Host-header allowlist).
 
 ### Clipboard Copy Behavior (`copyText`)
 - Uses `navigator.clipboard.writeText()` in secure contexts (`localhost` / HTTPS) and automatically falls back to an offscreen `<textarea>` + `document.execCommand('copy')` on plain HTTP LAN URLs (`http://<lan-ip>:8321` and `:4444`).
@@ -112,7 +152,7 @@ LanX/
 
 ## Dedicated OS Download Portal (Port `4444`)
 
-When LanX starts (unless `--no-portal` is passed), `PortalServer` binds `0.0.0.0:4444` so anyone on the same Wi-Fi/LAN can open `http://<lan-ip>:4444` without needing an admin unlock secret or QR token.
+When LanX starts (unless `--no-portal` is passed), `PortalServer` binds `0.0.0.0:4444` so anyone on the same Wi-Fi/LAN can open `http://<lan-ip>:4444` and download packages.
 
 ### Available Downloads by OS (`lanx_core/packager.py`)
 
@@ -140,7 +180,7 @@ Any pre-built native binaries (`.exe`, `.msi`, `.AppImage`, `.rpm`, `.deb`, `.dm
 
 Implemented in [MainActivity.java](file:///home/uttamnayek/Work_uttam/LanX/android/src/com/lanx/app/MainActivity.java) and [AndroidManifest.xml](file:///home/uttamnayek/Work_uttam/LanX/android/AndroidManifest.xml) (`minSdkVersion 24`, `targetSdkVersion 34`):
 - **Wi-Fi Host Discovery**: Acquires `WifiManager.MulticastLock`, listens on UDP `45231`, derives the PBKDF2/SHA-256 group key, and verifies `HmacSHA256` discovery signatures.
-- **Direct Connection**: Connect to discovered hosts (`Open` on `:8321` or `Portal` on `:4444`), or paste/open a QR pairing or admin unlock URL.
+- **Direct Connection**: Connect to discovered hosts (`Open` on `:8321` or `Portal` on `:4444`), or open a QR pairing URL.
 - **Uploads & Downloads**: Wires `WebChromeClient.onShowFileChooser` (multi-file selection) and `DownloadManager` with `CookieManager` cookie forwarding (`lanx_sess`) so files download straight to Android `Downloads/`.
 
 ---
@@ -160,9 +200,9 @@ Implemented in [MainActivity.java](file:///home/uttamnayek/Work_uttam/LanX/andro
    - Strict `Host` header validation (`valid_host_header`) allowing loopback, LAN/socket IPs, and `<hostname>.local` while blocking DNS rebinding.
    - `Sec-Fetch-Site: cross-site` and `Origin`/`Referer` checks on state-changing browser routes.
    - `Content-Security-Policy` with `script-src 'self'`, `base-uri 'none'`, `object-src 'none'`, `frame-ancestors 'none'`, plus `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`.
-   - `HttpOnly; SameSite=Strict` HMAC-signed `lanx_sess` cookies; rate-limited `/api/unlock` and `/api/qr-connect` (`429` after 10 failures per 60s).
+   - `HttpOnly; SameSite=Strict` HMAC-signed `lanx_sess` cookies may be issued (QR pairing compatibility), but local/network UI access is open by default (no unlock/login).
    - Path confinement (`is_path_within`) on `/api/download/delete` and `/api/library/add`, symlink rejection, `Content-Length` + disk space guards (`MIN_FREE_DISK = 64 MB`, `MAX_FILE_SIZE = 100 GB`) on uploads/downloads, and strict field sanitization on `/gossip`.
-   - **Portal Isolation**: Port `4444` runs a separate `PortalServer` with zero access to `AppState`, `admin_secret`, `files`, or `downloads`.
+   - **Portal Isolation**: Port `4444` runs a separate `PortalServer` with zero access to `AppState`, files, or downloads.
 
 *Note*: HTTP file payloads and UDP metadata on the LAN are unencrypted; use LanX on trusted local networks.
 
@@ -173,22 +213,26 @@ Implemented in [MainActivity.java](file:///home/uttamnayek/Work_uttam/LanX/andro
 ### Main Server (`8321`)
 - **UI & Session**:
   - `GET /`, `/index.html`, `/style.css`, `/app.js`
-  - `GET /api/state` (user/host) — current UI snapshot
-  - `POST /api/unlock` (public, rate-limited) — remote admin authentication via `admin_secret`
+  - `GET /api/state` (user/host) — current UI snapshot (includes mode/public host)
+  - `GET /api/peer-info` (public-safe, minimal) — identity bootstrap for manual peer add (`name`, `device_id`, `port`)
+  - (No auth unlock endpoint required in no-login mode)
   - `POST /api/qr` (host) & `POST /api/qr-connect` (public, rate-limited) — single-use phone pairing
 - **Files & Filesystem**:
-  - `POST /api/upload?name=...` (user/host) — streamed file upload into `library/`
+  - `POST /api/upload?name=...` (user/host) — streamed file upload into `library/` (stores per-file `share_token`)
   - `POST /api/file/visibility` (user/host) — update `private` / `public` / `selected`
+  - `POST /api/file/share-link` (user/host, owner) — returns token-gated public download URL (file must not be private)
+  - `GET /public/file?id=...&token=...&name=...` (public, token-gated) — direct download for shared public/selected file
   - `POST /api/file/delete` (user/host) — delete owned file and emit tombstone
   - `POST /api/file/hide` (user/host) — remove a shared file from the user's Received list
-  - `GET /api/file/stream?id=...` (user/host) — stream file directly in browser
+  - `GET /api/file/stream?id=...` (user/host) — authenticated in-app/browser stream (session required)
   - `POST /api/download` (host) — parallel chunked download (`<= 1 MB` single chunk, `> 1 MB` up to 6 parallel 256 KB+ chunks + SHA-256 verification)
   - `GET /api/fs/list`, `POST /api/fs/mkdir`, `POST /api/library/add`, `POST /api/download/delete` (host)
 - **Peers, Chat & Settings**:
+  - `POST /api/peer/add` (host) — manual WAN/LAN bootstrap by address (`host[:port]`/URL), resolves and stores peer, then use `/connect`
   - `POST /connect`, `/connection/accept`, `/connection/reject`, `/connection/remove` (host)
   - `POST /connection/request`, `/connection/accepted`, `/connection/rejected` (`peer_auth` signed)
   - `POST /connection/removed`, `/gossip`, `/chat`, `GET /api/file-manifest`, `GET /api/file-chunk` (`peer_pair` signed)
-  - `POST /api/chat` (user/host), `POST /api/settings` (host)
+  - `POST /api/chat` (user/host), `POST /api/settings` (host; includes `network_mode`, `public_host`, downloads dir, name, passcode)
 
 ### Download Portal (`4444`)
 - `GET /`, `/index.html`, `/style.css`, `/portal.js`
@@ -217,27 +261,53 @@ python3 lanx.py [options]   # or: lanx [options]
 | `--port PORT` | `8321` | Web UI & transfer port |
 | `--portal-port PORT` | `4444` | Fixed public LAN OS download portal port |
 | `--no-portal` | `false` | Disable the OS download portal |
-| `--discovery-port PORT` | `45231` | UDP discovery port |
+| `--discovery-port PORT` | `45231` | UDP discovery port (LAN mode) |
 | `--downloads DIR` | `./received` or `~/LanX` | Base directory for `library/`, `.lanx_state.json`, and downloads |
 | `--passcode CODE` | `""` | Shared group passcode |
+| `--mode lan\|wan` | `lan` | `lan` = UDP auto-discovery; `wan` = manual peer address connect (no UDP discovery) |
+| `--public-host HOST` | `""` | Public host/domain/IP allowed by Host check and used for share/QR URLs |
 | `--no-browser` | `false` | Do not open a browser tab on startup |
 | `--verbose` | `false` | Log HTTP requests to stderr |
 
-### Firewall Rules for LAN Access
+### Firewall Rules (LAN)
 On Ubuntu/Debian (`ufw`), allow the discovery and HTTP ports so other LAN devices can reach the portal (`4444`) and peer transfers (`8321`):
 ```bash
 sudo ufw allow 8321,4444/tcp
 sudo ufw allow 45231/udp
 ```
 
+### WAN setup (manual / public link)
+1. Start with a strong passcode on all peers:
+   ```bash
+   python3 lanx.py --mode wan --public-host your-domain-or-ip --passcode "strong-shared-secret"
+   ```
+2. Open TCP `8321` (and `4444` only if needed). UDP `45231` is not required in WAN mode.
+3. In UI Settings, set **Network mode = WAN** and **Public host/domain**.
+4. Add remote peer by `host:port` in Devices panel, then click Connect (existing DH handshake/auth still applies).
+5. For file sharing by link: upload file locally, set visibility to **Public** (or Selected), click copy-link; share the generated `/public/file?...token=...` URL.
+
+**Important:** For real internet exposure use HTTPS/TLS reverse proxy or VPN. LanX signs/authenticates control requests, but file/chat payload transport is plain HTTP unless wrapped by TLS/VPN.
+
 ---
 
 ## Persistence & State Format
 
 State is serialized inside `AppState.lock` via `json.dumps()` and written atomically (`<path>.tmp` -> `os.chmod(..., 0o600)` -> `os.replace`) to `.lanx_state.json` inside the data directory:
-- `device_id`, `session_key`, `admin_secret`, `name`, `auth` (PBKDF2/SHA-256 digest, never plaintext passcode), `downloads_dir`
+- `device_id`, `session_key`, `admin_secret` (legacy/internal), `name`, `auth` (PBKDF2/SHA-256 digest, never plaintext passcode), `downloads_dir`
+- `network_mode` (`lan`/`wan`), `public_host`
 - `connections`, `peer_keys` (hex pairwise DH keys), `known`, `adj`
-- `files`, `catalog`, `deleted`, `hidden`, `clients`, `downloads`, `chat` (last 100 messages)
+- `files` (includes per-file `share_token` for public download links), `catalog` (no `share_token`), `deleted`, `hidden`, `clients`, `downloads`, `chat` (last 100 messages)
+
+### Current status / next implementation notes (for next dev/AI)
+- **Implemented now:** LAN/WAN mode toggle, manual peer add (`/api/peer/add` + `/api/peer-info`), public-host-aware URL/Host handling, token-gated public file download link (`/api/file/share-link` -> `/public/file`).
+- **WAN behavior:** discovery is off in WAN mode by design; use manual address + Connect. Existing DH+HMAC peer auth remains.
+- **Not implemented yet (recommended next):**
+  - Native HTTPS/TLS option (currently rely on reverse proxy/VPN).
+  - Optional link expiry/revocation/one-time download limits for `/public/file` tokens.
+  - Optional UI indicator to copy/regenerate/revoke per-file share link.
+  - Optional explicit bind address/behind-proxy trust settings.
+  - Better WAN reachability checks (NAT/port-forward diagnostics) and docs/screenshots.
+- **Security caution:** `/public/file` token is a bearer secret; HTTP payloads are not encrypted without TLS/VPN. UI is intentionally no-login for ease of use; use trusted network/VPN/TLS and passcode for peer protection.
 
 ---
 

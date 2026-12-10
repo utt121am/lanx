@@ -10,6 +10,7 @@ from urllib.parse import unquote, urlparse
 from .assets import get_portal_asset
 from .config import PACKAGE_VERSION
 from .packager import PortalPackager
+from .qr import qr_svg
 from .utils import valid_host_header
 
 
@@ -103,6 +104,25 @@ class PortalHandler(BaseHTTPRequestHandler):
                     "base-uri 'none'; object-src 'none'"
                 )
             self._respond(200, body, content_type, headers)
+            return
+
+        if path == "/api/qr.svg":
+            query = urlparse(self.path).query
+            # query parsing without extra import; minimal support for text=...
+            text = ""
+            if query:
+                for part in query.split("&"):
+                    if part.startswith("text="):
+                        text = unquote(part[5:].replace("+", " "))
+                        break
+            if not text:
+                text = self._portal_origin() + "/"
+            try:
+                svg = qr_svg(text)
+            except Exception as exc:
+                self._respond(400, {"error": str(exc)})
+                return
+            self._respond(200, svg, "image/svg+xml", {"Content-Security-Policy": "sandbox"})
             return
 
         if path == "/favicon.ico":

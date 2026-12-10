@@ -8,16 +8,16 @@
 </head>
 <body>
 <header>
-  <div><div class="logo">Lan<span>X</span> <small style="font-size:11px;color:var(--muted)">v3</small></div>
+  <div><a class="logo logo-link" id="homelink" href="http://127.0.0.1:8321/" title="Go to local LanX">Lan<span>X</span> <small style="font-size:11px;color:var(--muted)">v3</small></a>
     <div class="tagline">Simple local file sharing &amp; chat</div></div>
   <div class="who">
     <span class="chip" id="meinfo">connecting...</span>
     <span class="chip" id="secwarn" style="display:none;color:var(--warn);border-color:var(--warn)">No passcode</span>
-    <button class="ghost icon-btn" id="portalchip" style="display:none" title="Copy OS Download Portal link" aria-label="Copy Download Portal link">
+    <button class="ghost icon-btn" id="portalchip" style="display:none" title="Open OS Download Portal (:4444)" aria-label="Open OS Download Portal">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
       <span id="portalportlabel">:4444</span>
     </button>
-    <button class="ghost icon-btn" id="qrbtn" title="Connect phone via QR" aria-label="Connect phone via QR">
+    <button class="ghost icon-btn" id="qrbtn" title="QR / Download portal scanner" aria-label="Open QR scanner">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM17 17h4v4h-4zM14 20h3"/></svg>
     </button>
     <button class="ghost icon-btn" id="theme" title="Toggle Light/Dark theme" aria-label="Toggle theme">
@@ -34,7 +34,7 @@
   <div class="col">
     <section class="panel" id="panel-library">
       <h2>Files <span class="count" id="mycount"></span></h2>
-      <p class="hint">Upload files, then switch between Public, Private, and Received.</p>
+      <p class="hint">Private first. Share when ready.</p>
       <div class="drop" id="drop">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-right:6px"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
         Drop files here or click to upload
@@ -67,17 +67,17 @@
       <div id="uploads" class="uploads" style="display:none"></div>
 
       <div class="seg-tabs" id="filetabs">
-        <button class="seg-tab active" data-ftab="public">Public <span class="tab-badge" id="pubcount">0</span></button>
-        <button class="seg-tab" data-ftab="private">Private <span class="tab-badge" id="privcount">0</span></button>
+        <button class="seg-tab active" data-ftab="private">Private <span class="tab-badge" id="privcount">0</span></button>
+        <button class="seg-tab" data-ftab="public">Public <span class="tab-badge" id="pubcount">0</span></button>
         <button class="seg-tab" data-ftab="received">Received <span class="tab-badge" id="netfilecount">0</span></button>
       </div>
 
       <div id="myfiles">
-        <div id="tab-public">
-          <div id="pubfiles"><div class="empty">No public files</div></div>
-        </div>
-        <div id="tab-private" style="display:none">
+        <div id="tab-private">
           <div id="privfiles"><div class="empty">No private files</div></div>
+        </div>
+        <div id="tab-public" style="display:none">
+          <div id="pubfiles"><div class="empty">No public files</div></div>
         </div>
       </div>
 
@@ -166,22 +166,11 @@
         </button>
       </div>
     </div>
+
   </div>
 </div>
 
-<div class="modal" id="authmodal">
-  <div class="box left">
-    <h2>Authorization required</h2>
-    <p class="hint">Remote access requires the admin unlock link/secret printed in the host terminal, or scanning a QR code from the host UI.</p>
-    <div class="field">
-      <label>Admin secret</label>
-      <input id="unlocksecret" type="password" placeholder="Paste admin secret...">
-    </div>
-    <div class="actions" style="margin-top:12px">
-      <button id="unlockbtn">Unlock</button>
-    </div>
-  </div>
-</div>
+
 
 <div class="modal" id="qrmodal">
   <div class="box">

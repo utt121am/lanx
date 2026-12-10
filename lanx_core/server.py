@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, quote, urlparse
 from .assets import get_ui_asset
 from .config import (
     CHUNK_SIZE,
+    DEFAULT_HTTP_PORT,
     DH_G,
     DH_P,
     MAX_FILE_SIZE,
@@ -83,9 +84,9 @@ class LanXHandler(BaseHTTPRequestHandler):
             uid, role = self.state.verify_session(match.group(1))
             if uid:
                 return uid, role
-        if is_loopback(self.client_address[0]):
-            return self.state.device_id, "host"
-        return None, None
+        # No-auth mode: any reachable client gets the local host session.
+        # (Use passcode + trusted network/VPN/TLS for protection when exposed.)
+        return self.state.device_id, "host"
 
     def _session_cookie(self, uid):
         return "lanx_sess=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000" % (
@@ -93,8 +94,9 @@ class LanXHandler(BaseHTTPRequestHandler):
         )
 
     def _valid_host_header(self):
+        extra = [self.state.public_host] if self.state.public_host else []
         return valid_host_header(
-            self.headers.get("Host"), self.state.port, self.state.ip, self.connection
+            self.headers.get("Host"), self.state.port, self.state.ip, self.connection, extra_hosts=extra
         )
 
     def _same_origin(self):
@@ -240,16 +242,9 @@ class LanXHandler(BaseHTTPRequestHandler):
 
     def _get_state(self, parsed):
         uid, role = self._session()
-        if not uid:
-            self._respond(401, {"error": "unauthorized"})
-            return
         self._respond(200, self.state.snapshot(uid, role))
 
     def _get_qr_svg(self, parsed):
-        uid, _ = self._session()
-        if not uid:
-            self._respond(401, {"error": "unauthorized"})
-            return
         text = parse_qs(parsed.query).get("text", [""])[0]
         try:
             svg = qr_svg(text)
@@ -261,11 +256,18 @@ class LanXHandler(BaseHTTPRequestHandler):
     def _get_favicon(self, parsed):
         self._respond(204, b"", "image/x-icon")
 
+    def _get_peer_info(self, parsed):
+        # Minimal public-safe identity endpoint used for manual WAN/LAN peer bootstrap.
+        self._respond(200, {
+            "ok": True,
+            "name": self.state.name,
+            "device_id": self.state.device_id,
+            "port": self.state.port,
+            "version": "3.0",
+        })
+
     def _get_fs_list(self, parsed):
         _, role = self._session()
-        if role != "host":
-            self._respond(403, {"error": "host access required"})
-            return
         raw_path = parse_qs(parsed.query).get("path", [""])[0].strip()
         candidate = os.path.abspath(os.path.expanduser(raw_path)) if raw_path else self.state.downloads_dir
         while candidate and not os.path.isdir(candidate):
@@ -306,9 +308,6 @@ class LanXHandler(BaseHTTPRequestHandler):
 
     def _get_file_stream(self, parsed):
         uid, _ = self._session()
-        if not uid:
-            self._respond(401, {"error": "unauthorized"})
-            return
         fid = parse_qs(parsed.query).get("id", [""])[0]
         state = self.state
         with state.lock:
@@ -364,6 +363,36 @@ class LanXHandler(BaseHTTPRequestHandler):
                 if chunk_status != 200:
                     break
                 self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            self.close_connection = True
+
+    def _get_public_file(self, parsed):
+        # Public WAN/LAN share link: token-gated, no session required.
+        query = parse_qs(parsed.query)
+        fid = str(query.get("id", [""])[0])
+        token = str(query.get("token", [""])[0])
+        if not valid_id(fid) or not token:
+            self._respond(403, {"error": "invalid link"})
+            return
+        with self.state.lock:
+            rec = dict(self.state.files.get(fid, {}))
+        share_token = str(rec.get("share_token", ""))
+        if not rec or not share_token or not hmac.compare_digest(share_token, token):
+            self._respond(403, {"error": "invalid or expired link"})
+            return
+        if rec.get("visibility") == "private":
+            self._respond(403, {"error": "file is private"})
+            return
+        src_path = rec.get("path", "")
+        if not src_path or not os.path.isfile(src_path):
+            self._respond(404, {"error": "file missing"})
+            return
+        filename = safe_filename(rec.get("name", "file"))
+        self._send_download_headers(os.path.getsize(src_path), filename)
+        try:
+            with open(src_path, "rb") as handle:
+                for block in iter(lambda: handle.read(CHUNK_SIZE), b""):
+                    self.wfile.write(block)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             self.close_connection = True
 
@@ -461,20 +490,6 @@ class LanXHandler(BaseHTTPRequestHandler):
 
         handler(self, parsed, self._json_body(), uid, role)
 
-    def _post_unlock(self, parsed, body, uid, role):
-        client_ip = self.client_address[0]
-        if self.state.is_rate_limited(client_ip):
-            self._respond(429, {"error": "too many failed attempts, try again later"})
-            return
-        secret = str(body.get("secret", ""))
-        if not hmac.compare_digest(secret, self.state.admin_secret):
-            self.state.record_auth_failure(client_ip)
-            self._respond(403, {"error": "invalid admin secret"})
-            return
-        self._respond(200, {"ok": True}, extra_headers={
-            "Set-Cookie": self._session_cookie(self.state.device_id),
-        })
-
     def _post_qr_connect(self, parsed, body, uid, role):
         client_ip = self.client_address[0]
         state = self.state
@@ -553,6 +568,7 @@ class LanXHandler(BaseHTTPRequestHandler):
             "owner_name": state.name if uid == state.device_id
             else state.clients.get(uid, {}).get("name", "Phone"),
             "visibility": "private", "selected": [], "created": time.time(),
+            "share_token": secrets.token_hex(16),
         }
         with state.lock:
             state.files[fid] = record
@@ -578,6 +594,8 @@ class LanXHandler(BaseHTTPRequestHandler):
                 return
             record["visibility"] = visibility
             record["selected"] = selected if visibility == "selected" else []
+            if not record.get("share_token"):
+                record["share_token"] = secrets.token_hex(16)
             self.state.catalog[fid] = self.state.public_record(fid, record)
         self.state.save()
         self._respond(200, {"ok": True})
@@ -610,6 +628,27 @@ class LanXHandler(BaseHTTPRequestHandler):
                 self.state.hidden.setdefault(uid, set()).add(fid)
         self.state.save()
         self._respond(200, {"ok": True})
+
+    def _post_file_share_link(self, parsed, body, uid, role):
+        fid = str(body.get("id", ""))
+        with self.state.lock:
+            rec = self.state.files.get(fid)
+            if not rec or rec.get("owner") != uid:
+                self._respond(403, {"error": "not your file"})
+                return
+            if rec.get("visibility") == "private":
+                self._respond(400, {"error": "make file public or selected before generating a WAN link"})
+                return
+            token = rec.get("share_token")
+            if not token:
+                token = secrets.token_hex(16)
+                rec["share_token"] = token
+            base_host = self.state.public_host or self.state.ip
+            url = "http://%s:%d/public/file?id=%s&token=%s&name=%s" % (
+                base_host, self.state.port, quote(fid, safe=""), quote(token, safe=""), quote(safe_filename(rec.get("name", "file")), safe="")
+            )
+        self.state.save()
+        self._respond(200, {"ok": True, "url": url, "name": rec.get("name", "file")})
 
     def _post_fs_mkdir(self, parsed, body, uid, role):
         parent = os.path.abspath(os.path.expanduser(str(body.get("parent", "") or self.state.downloads_dir)))
@@ -685,6 +724,7 @@ class LanXHandler(BaseHTTPRequestHandler):
             "owner_name": state.name if uid == state.device_id
             else state.clients.get(uid, {}).get("name", "Phone"),
             "visibility": "private", "selected": [], "created": time.time(),
+            "share_token": secrets.token_hex(16),
         }
         with state.lock:
             state.files[fid] = record
@@ -1065,8 +1105,13 @@ class LanXHandler(BaseHTTPRequestHandler):
         sender = str(body.get("from", "Device"))[:60]
         if text:
             with self.state.lock:
-                self.state.chat.append({"from": sender, "text": text,
-                                        "time": time.time(), "mine": False})
+                self.state.chat.append({
+                    "from": sender,
+                    "from_id": sender_id,
+                    "text": text,
+                    "time": time.time(),
+                    "mine": False,
+                })
                 self.state.chat = self.state.chat[-100:]
         self._respond(200, {"ok": True})
 
@@ -1077,6 +1122,83 @@ class LanXHandler(BaseHTTPRequestHandler):
                 label = "me" if role == "host" else self.state.clients.get(uid, {}).get("name", "Phone")
             broadcast_chat(self.state, text, sender_label=label)
         self._respond(200, {"ok": True})
+
+    def _post_peer_add(self, parsed, body, uid, role):
+        raw = str(body.get("address", "") or body.get("host", "")).strip()
+        if not raw:
+            self._respond(400, {"error": "address is required"})
+            return
+        # Accept host, host:port, http(s)://host:port/...
+        if "://" in raw:
+            parsed_addr = urlparse(raw)
+            host = (parsed_addr.hostname or "").strip()
+            port = parsed_addr.port or int(body.get("port") or DEFAULT_HTTP_PORT)
+        else:
+            host = raw
+            port = int(body.get("port") or DEFAULT_HTTP_PORT)
+            if host.startswith("[") and "]" in host:
+                h, rest = host[1:].split("]", 1)
+                host = h
+                if rest.startswith(":"):
+                    port = int(rest[1:])
+            elif ":" in host and host.count(":") == 1:
+                h, p = host.rsplit(":", 1)
+                if p.isdigit():
+                    host, port = h, int(p)
+        host = host.strip().lower()
+        if not host:
+            self._respond(400, {"error": "invalid address"})
+            return
+        if not (1 <= int(port) <= 65535):
+            self._respond(400, {"error": "invalid port"})
+            return
+        port = int(port)
+        # Resolve to a concrete IP for transport; keep hostname in name fallback only.
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except Exception as exc:
+            self._respond(400, {"error": "could not resolve host: %s" % exc})
+            return
+        ip = None
+        for family, _, _, _, sockaddr in infos:
+            if family == socket.AF_INET:
+                ip = sockaddr[0]
+                break
+        if not ip:
+            # fallback to first
+            ip = infos[0][4][0]
+        if not valid_peer_addr(ip, port):
+            self._respond(400, {"error": "address is not a valid reachable peer"})
+            return
+        try:
+            status, info = fetch_json(ip, port, "/api/peer-info", {}, timeout=5)
+        except Exception as exc:
+            self._respond(502, {"error": "could not reach peer: %s" % exc})
+            return
+        if status != 200 or not isinstance(info, dict):
+            self._respond(502, {"error": "peer did not return valid info"})
+            return
+        peer_id = str(info.get("device_id", ""))
+        if not valid_id(peer_id) or peer_id == self.state.device_id:
+            self._respond(400, {"error": "invalid peer identity"})
+            return
+        peer_name = str(info.get("name", host))[:60]
+        peer_port = int(info.get("port", port) or port)
+        if not valid_peer_addr(ip, peer_port):
+            peer_port = port
+        now = time.time()
+        with self.state.lock:
+            self.state.known[peer_id] = {
+                "name": peer_name, "ip": ip, "port": peer_port,
+                "kind": "device", "ts": now, "manual": True, "address": host,
+            }
+            # Also expose as "nearby" so existing Connect button flow works in UI.
+            self.state.nearby[peer_id] = {
+                "id": peer_id, "name": peer_name, "ip": ip, "port": peer_port,
+                "last_seen": now, "manual": True,
+            }
+        self.state.save()
+        self._respond(200, {"ok": True, "peer": {"id": peer_id, "name": peer_name, "ip": ip, "port": peer_port}})
 
     def _post_settings(self, parsed, body, uid, role):
         state = self.state
@@ -1098,6 +1220,20 @@ class LanXHandler(BaseHTTPRequestHandler):
                 state.downloads_dir = new_dir
             if "name" in body:
                 state.name = str(body["name"]).strip()[:60] or state.name
+            if "network_mode" in body:
+                mode = str(body.get("network_mode", "")).strip().lower()
+                if mode not in ("lan", "wan"):
+                    self._respond(400, {"error": "invalid network mode"})
+                    return
+                state.network_mode = mode
+            if "public_host" in body:
+                state.public_host = str(body.get("public_host", "")).strip().lower()[:255]
+            if "wan_profile" in body:
+                profile = str(body.get("wan_profile", "")).strip().lower()
+                if profile not in ("private_p2p", "public_url"):
+                    self._respond(400, {"error": "invalid WAN profile"})
+                    return
+                state.wan_profile = profile
             if "passcode" in body:
                 passcode = str(body["passcode"])[:128]
                 new_auth = auth_hash(passcode)
@@ -1113,7 +1249,13 @@ class LanXHandler(BaseHTTPRequestHandler):
                     state.adj.clear()
                     state.catalog = {fid: state.public_record(fid, rec) for fid, rec in state.files.items()}
         state.save()
-        self._respond(200, {"ok": True, "downloads_dir": state.downloads_dir})
+        self._respond(200, {
+            "ok": True,
+            "downloads_dir": state.downloads_dir,
+            "network_mode": state.network_mode,
+            "public_host": state.public_host,
+            "wan_profile": state.wan_profile,
+        })
 
     def _post_qr(self, parsed, body, uid, role):
         token = secrets.token_hex(12)
@@ -1125,8 +1267,9 @@ class LanXHandler(BaseHTTPRequestHandler):
                 oldest = min(state.qr_tokens, key=state.qr_tokens.get)
                 del state.qr_tokens[oldest]
             state.qr_tokens[token] = now + QR_TTL
+            base_host = state.public_host or state.ip
             url = "http://%s:%d/?connect=%s&token=%s&name=%s" % (
-                state.ip, state.port, state.device_id, token, quote(state.name, safe=""))
+                base_host, state.port, state.device_id, token, quote(state.name, safe=""))
         try:
             svg = qr_svg(url)
         except Exception as exc:
@@ -1141,26 +1284,29 @@ _GET_ROUTES = {
     "/style.css": LanXHandler._get_ui,
     "/app.js": LanXHandler._get_ui,
     "/api/state": LanXHandler._get_state,
+    "/api/peer-info": LanXHandler._get_peer_info,
     "/api/qr.svg": LanXHandler._get_qr_svg,
     "/favicon.ico": LanXHandler._get_favicon,
     "/api/fs/list": LanXHandler._get_fs_list,
     "/api/file/stream": LanXHandler._get_file_stream,
+    "/public/file": LanXHandler._get_public_file,
     "/api/file-manifest": LanXHandler._get_peer_file,
     "/api/file-chunk": LanXHandler._get_peer_file,
 }
 
 _POST_ROUTES = {
-    "/api/unlock": ("public", LanXHandler._post_unlock),
     "/api/qr-connect": ("public", LanXHandler._post_qr_connect),
     "/api/upload": ("user", LanXHandler._post_upload),
     "/api/file/visibility": ("user", LanXHandler._post_file_visibility),
     "/api/file/delete": ("user", LanXHandler._post_file_delete),
     "/api/file/hide": ("user", LanXHandler._post_file_hide),
+    "/api/file/share-link": ("user", LanXHandler._post_file_share_link),
     "/api/chat": ("user", LanXHandler._post_api_chat),
     "/api/fs/mkdir": ("host", LanXHandler._post_fs_mkdir),
     "/api/download": ("host", LanXHandler._post_download),
     "/api/library/add": ("host", LanXHandler._post_library_add),
     "/api/download/delete": ("host", LanXHandler._post_download_delete),
+    "/api/peer/add": ("host", LanXHandler._post_peer_add),
     "/connect": ("host", LanXHandler._post_connect),
     "/connection/accept": ("host", LanXHandler._post_conn_accept),
     "/connection/reject": ("host", LanXHandler._post_conn_reject),

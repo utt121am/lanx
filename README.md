@@ -17,7 +17,9 @@ Run LanX on your computers, connect devices over the LAN (or pair a phone by sca
 - **Parallel chunked transfers & SHA-256 verification** — files larger than 1 MB are transferred in up to 6 parallel 256 KB chunks and checksum-verified with SHA-256 before being finalized.
 - **Built-in QR code phone pairing** — generate an SVG QR code (Versions 1–15, ECC Level L) so phones on the same Wi-Fi can join from their browser with one scan.
 - **Network chat** — real-time messaging across connected peers.
-- **Passcode isolation** — devices using a different passcode cannot see your device or access your shared files.
+- **LAN/WAN modes** — LAN auto-discovery (UDP), WAN Private P2P (manual/Tailscale/VPN), or WAN Public URL (token link via Cloudflare Tunnel/reverse proxy).
+- **No login required** — download, run, and use the UI directly (no admin unlock step).
+- **Optional passcode isolation** — devices using a different passcode cannot complete peer handshake/access passcode-protected peer sharing.
 - **Persistent state** — device ID, connections, library metadata, download history, and settings are saved atomically in `.lanx_state.json`.
 - **Light / Dark theme** — toggleable in the web UI.
 
@@ -58,9 +60,9 @@ You will see output similar to:
   ==========================================================
   LanX v3.0 is running
   Local UI:          http://127.0.0.1:8321
-  Remote admin URL:  http://192.168.1.12:8321/?unlock=...  (keep private)
+  Network URL:       http://192.168.1.12:8321/
   OS Download Portal: http://192.168.1.12:4444  (fixed LAN download port)
-  Device: my-laptop   LAN IP: 192.168.1.12   Passcode: (none)
+  Device: my-laptop   Mode: LAN   IP: 192.168.1.12   Passcode: (none)
   Library folder:    /path/to/LanX/received/library
   Downloads folder:  /path/to/LanX/received
   Press Ctrl+C to stop
@@ -74,31 +76,35 @@ Share the **OS Download Portal** URL (`http://<lan-ip>:4444`) with other compute
 ## How to Use
 
 ### 1. Connect devices
-- **Computer to computer**: Nearby devices appear under **Connections**. Click **Connect**, then click **Accept** on the other device.
-- **Phone via QR code**: Click **QR connect** in the header and scan the QR code with your phone camera. The phone joins the network directly in its mobile browser.
+- **LAN (same Wi-Fi)**: Start LanX (`--mode lan`, default). Nearby devices appear under **Devices**. Click **Connect**, then **Accept** on the other device.
+- **WAN Private P2P (Tailscale/VPN)**: Start with `--mode wan --wan-profile private_p2p` on both devices, add the other device's VPN IP/host (`ip:port`), then **Connect**.
+- **Phone on same network**: Click **QR connect** and scan the QR code (or open the shown Network URL).
 
 ### 2. Share files
 1. Drag and drop files onto **My files** (or click **Choose files** / **Choose folder**); live upload progress, speed, and cancel controls appear while uploading.
-2. Uploaded files start in the **Private** section (**Remove** only).
-3. Switch any file to **Public** (or **Selected**) to move it to the **Public** section with **Copy**, **Download**, and **Remove** actions.
-4. Files shared by other devices appear under **Received** with **Copy**, **Download**, and **Remove** actions, and saved copies can be managed under **Saved downloads**.
+2. File tabs are ordered **Private → Public → Received** (Private opens first).
+3. Uploaded files start in **Private** (**Remove** only). Switch to **Public/Selected** to enable **Copy link / Download / Remove**.
+4. Files shared by other devices appear under **Received**. Chat shows your messages on the right and others on the left.
 
 ### 3. Download to a chosen path
-1. Click **Download** on any file in **Network files**.
-2. In the **Save file** dialog:
-   - Edit **Save to folder** or click **Browse** to navigate directories, jump to `Default`, `Home`, `Downloads`, `Desktop`, or `Documents`, or create a new folder.
-   - Optionally customize the **File name**.
-   - Click **Save to path** to download in parallel chunks to that exact location, or **Download in browser** to save directly through your browser/phone.
-3. You can also set your persistent **Default save folder** in **Settings** or from the **Network files** toolbar.
+1. Click **Download** on any received/public file.
+2. In the **Save file** dialog choose folder/name, then **Save to path** or **Download in browser**.
+3. Set default download folder in **Settings**.
 
-### 4. Lock down with a passcode
-Run all devices in your group with the same passcode:
+### 4. WAN Public URL (no LanX install needed for recipient)
+1. Run:
+   ```bash
+   python3 lanx.py --mode wan --wan-profile public_url --public-host your-domain.trycloudflare.com --passcode "strong-secret"
+   ```
+2. Point Cloudflare Tunnel/reverse proxy to `http://127.0.0.1:8321` (HTTPS recommended).
+3. In UI set file to **Public** and click **Copy link**. Share the generated `/public/file?...token=...` link.
 
+### 5. Optional passcode
+Set the same passcode on devices that should connect as peers:
 ```bash
 python3 lanx.py --passcode my-secret-code
 ```
-
-You can also change the device name, passcode, and default download folder at any time in **Settings**.
+No login/unlock is required to use the local UI.
 
 ---
 
@@ -126,7 +132,7 @@ You can also change the device name, passcode, and default download folder at an
    - Requests `/api/file-manifest` from the host peer using pairwise HMAC-SHA256 request signing and replay protection.
    - Files `<= 1 MB` are fetched as a single chunk; larger files are split into up to 6 concurrent `/api/file-chunk` downloads.
    - Once all chunks finish, the full file SHA-256 is verified before moving it to the user-selected destination path.
-4. **QR Pairing & Admin Access**: `/api/qr` generates a single-use token (valid for 10 minutes) and renders a pure-Python SVG QR code (`lanx_core/qr.py`), pairing mobile browsers via `/api/qr-connect` and an `HttpOnly; SameSite=Strict` signed `lanx_sess` cookie. Remote admin access uses the printed `?unlock=` secret with brute-force rate limiting.
+4. **QR Pairing (optional)**: `/api/qr` generates a single-use token (valid for 10 minutes) and renders a pure-Python SVG QR code (`lanx_core/qr.py`) so a phone can open the UI quickly. The UI is no-login by default.
 
 ---
 
@@ -198,7 +204,7 @@ pip install pyinstaller && python3 scripts/build_executable.py
 
 ## Security Note
 
-LanX is intended for **trusted local networks**. A shared passcode derives a PBKDF2-HMAC-SHA256 group key that is never transmitted over the wire; discovery beacons are HMAC-authenticated with nonces, connected peers establish unique 2048-bit Diffie-Hellman pairwise keys to sign peer requests, and the web UI enforces strict `Host` header validation, CSRF checks, `script-src 'self'` CSP, and rate-limited unlock/QR endpoints. However, HTTP file payloads and UDP discovery metadata on the LAN are unencrypted, so avoid using LanX on untrusted public networks.
+LanX is intended for **trusted local networks**. The UI is intentionally no-login for quick use. A shared passcode derives a PBKDF2-HMAC-SHA256 group key that is never transmitted over the wire; discovery beacons are HMAC-authenticated with nonces, connected peers establish unique 2048-bit Diffie-Hellman pairwise keys to sign peer requests, and the web UI enforces strict `Host` header validation, CSRF checks, and `script-src 'self'` CSP. However, HTTP file payloads and UDP discovery metadata on the LAN are unencrypted, so avoid using LanX on untrusted public networks (use VPN/TLS for WAN).
 
 ---
 

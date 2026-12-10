@@ -61,6 +61,9 @@ def main(argv=None):
         name=args.name,
         passcode=args.passcode,
         downloads_dir=os.path.abspath(os.path.expanduser(args.downloads)) if args.downloads else None,
+        network_mode="lan",
+        public_host="",
+        wan_profile="private_p2p",
     )
     state.discovery_port = args.discovery_port
 
@@ -73,6 +76,7 @@ def main(argv=None):
                         socket.inet_aton(DISCOVERY_MULTICAST) + socket.inet_aton("0.0.0.0"))
     except OSError as exc:
         print("Could not open discovery socket: %s" % exc, file=sys.stderr)
+        sock.close()
         return 1
 
     server = None
@@ -103,16 +107,16 @@ def main(argv=None):
         state.portal_port = portal_port
 
     url = "http://127.0.0.1:%d" % state.port
-    unlock_url = "http://%s:%d/?unlock=%s" % (state.ip, state.port, state.admin_secret)
+    lan_url = "http://%s:%d/" % (state.ip, state.port)
     has_pass = not hmac.compare_digest(state.auth, auth_hash(""))
     print("\n  " + "=" * 58)
     print("  LanX v%s is running" % VERSION)
     print("  Local UI:          " + url)
-    print("  Remote admin URL:  " + unlock_url + "  (keep private)")
+    print("  Network URL:       " + lan_url)
     if state.portal_port:
         note = "  (port %d taken, using fallback)" % args.portal_port if portal_fallback else "  (fixed LAN download port)"
         print("  OS Download Portal: http://%s:%d%s" % (state.ip, state.portal_port, note))
-    print("  Device: %s   LAN IP: %s   Passcode: %s" %
+    print("  Device: %s   IP: %s   Passcode: %s" %
           (state.name, state.ip, "set" if has_pass else "(none)"))
     print("  Library folder:    %s" % state.library_dir)
     print("  Downloads folder:  %s" % state.downloads_dir)

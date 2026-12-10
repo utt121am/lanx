@@ -15,6 +15,8 @@ header{padding:16px 24px;border-bottom:1px solid var(--line);
   display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 .logo{font-size:22px;font-weight:800;letter-spacing:-.5px}
 .logo span{color:var(--accent)}
+.logo-link{color:inherit;text-decoration:none;display:inline-block}
+.logo-link:hover{opacity:.9}
 .tagline{color:var(--muted);font-size:12px}
 .who{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .chip{background:var(--panel2);border:1px solid var(--line);border-radius:999px;
@@ -115,11 +117,12 @@ input,select{background:var(--panel2);border:1px solid var(--line);color:var(--t
 .link{font-size:11px;color:var(--muted);word-break:break-all;background:var(--panel2);
   border:1px solid var(--line);border-radius:6px;padding:8px;margin:10px 0}
 .setting{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px}
-.chatlog{max-height:180px;overflow:auto;background:var(--panel2);
-  border:1px solid var(--line);border-radius:8px;padding:10px}
-.msg{padding:3px 0;font-size:13px}
-.msg .tag{color:var(--accent);font-weight:600}
-.msg.mine .tag{color:var(--ok)}
+.chatlog{max-height:220px;overflow:auto;background:var(--panel2);
+  border:1px solid var(--line);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px}
+.msg{max-width:85%;padding:8px 10px;font-size:13px;border:1px solid var(--line);border-radius:10px;background:var(--panel);align-self:flex-start}
+.msg .tag{display:block;color:var(--accent);font-weight:600;font-size:11px;margin-bottom:2px}
+.msg.mine{align-self:flex-end;background:rgba(63,185,80,.12);border-color:rgba(63,185,80,.35)}
+.msg.mine .tag{color:var(--ok);text-align:right}
 .chatbar{display:flex;gap:8px;margin-top:8px}
 .chatbar input{flex:1}
 .portal-hero{background:linear-gradient(135deg,rgba(47,129,247,.14),rgba(63,185,80,.08));

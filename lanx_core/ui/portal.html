@@ -9,7 +9,7 @@
 <body>
 <header>
   <div>
-    <div class="logo">Lan<span>X</span> <small style="font-size:11px;color:var(--muted)">download center</small></div>
+    <a class="logo logo-link" id="homelink" href="http://127.0.0.1:8321/" title="Go to local LanX">Lan<span>X</span> <small style="font-size:11px;color:var(--muted)">download center</small></a>
     <div class="tagline">Fast, private LAN file sharing — pick your device to get started</div>
   </div>
   <div class="who">
@@ -39,6 +39,20 @@
       <button class="os-tab" data-os="python">🐍 Python</button>
     </div>
     <div id="osnote" class="pathbar" style="margin:6px 0 4px"></div>
+
+    <div class="qr-dl-card" id="qrpanel" style="margin:12px 0;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+      <div id="qrwrap" style="width:180px;height:180px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fff;display:flex;align-items:center;justify-content:center;flex:none"></div>
+      <div style="min-width:220px;flex:1">
+        <h3 style="margin:0 0 6px;font-size:15px">Scan to download / install</h3>
+        <p class="hint" id="qrdesc" style="margin:0 0 8px">Scan this QR with your phone to download the selected file.</p>
+        <div class="link" id="qrlink" style="margin:0 0 10px"></div>
+        <div class="actions" style="margin:0">
+          <button class="ghost tiny" id="qrcopy">Copy link</button>
+          <a id="qropen" href="#" download><button class="tiny">Download</button></a>
+        </div>
+      </div>
+    </div>
+
     <div class="pkg-grid" id="pkglist"><div class="empty">Loading packages...</div></div>
   </section>
 

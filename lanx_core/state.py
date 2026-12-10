@@ -17,7 +17,8 @@ from .utils import get_lan_ip, load_json, save_raw, valid_id
 
 
 class AppState:
-    def __init__(self, data_dir, name=None, passcode=None, downloads_dir=None):
+    def __init__(self, data_dir, name=None, passcode=None, downloads_dir=None, network_mode="lan", public_host="", wan_profile="private_p2p"):
+        # network_mode/public_host/wan_profile are kept for state compatibility.
         self.device_id = secrets.token_hex(6)
         self.session_key = secrets.token_hex(32)
         self.admin_secret = secrets.token_hex(24)
@@ -35,6 +36,9 @@ class AppState:
         self.port = None
         self.portal_port = None
         self.discovery_port = None
+        self.network_mode = "wan" if str(network_mode).lower() == "wan" else "lan"
+        self.public_host = str(public_host or "").strip().lower()
+        self.wan_profile = "public_url" if str(wan_profile).lower() == "public_url" else "private_p2p"
 
         self.nearby = {}         # device id -> info
         self.connections = set()
@@ -65,6 +69,10 @@ class AppState:
         if downloads_dir is not None:
             self.downloads_dir = os.path.abspath(downloads_dir)
             os.makedirs(self.downloads_dir, exist_ok=True)
+        # LAN-only runtime (WAN options intentionally not exposed in CLI/UI).
+        self.network_mode = "lan"
+        self.public_host = ""
+        self.wan_profile = "private_p2p"
         self._refresh_key_caches()
 
     def _refresh_key_caches(self):
@@ -86,6 +94,12 @@ class AppState:
         if saved.get("downloads_dir"):
             self.downloads_dir = os.path.abspath(saved["downloads_dir"])
             os.makedirs(self.downloads_dir, exist_ok=True)
+        if saved.get("network_mode") in ("lan", "wan"):
+            self.network_mode = saved["network_mode"]
+        if saved.get("public_host"):
+            self.public_host = str(saved.get("public_host", "")).strip().lower()
+        if saved.get("wan_profile") in ("private_p2p", "public_url"):
+            self.wan_profile = saved["wan_profile"]
         self.peer_keys = {
             k: str(v) for k, v in saved.get("peer_keys", {}).items()
             if valid_id(k) and isinstance(v, str) and SHA256_RE.fullmatch(v)
@@ -111,6 +125,9 @@ class AppState:
                 "session_key": self.session_key,
                 "admin_secret": self.admin_secret,
                 "downloads_dir": self.downloads_dir,
+                "network_mode": self.network_mode,
+                "public_host": self.public_host,
+                "wan_profile": self.wan_profile,
                 "connections": sorted(self.connections),
                 "peer_keys": self.peer_keys,
                 "known": self.known, "adj": self.adj,
@@ -215,7 +232,7 @@ class AppState:
         return False
 
     def public_record(self, fid, record, host=None):
-        rec = {k: v for k, v in record.items() if k not in ("path", "local", "seen")}
+        rec = {k: v for k, v in record.items() if k not in ("path", "local", "seen", "share_token")}
         rec["id"] = fid
         rec["host"] = host or self.device_id
         return rec
@@ -277,17 +294,34 @@ class AppState:
                 network_files.append(entry)
             network_files.sort(key=lambda f: f.get("created", 0), reverse=True)
 
+            chat = []
+            for msg in self.chat[-100:]:
+                item = dict(msg)
+                msg_from = item.get("from_id")
+                if msg_from:
+                    item["mine"] = msg_from == self.device_id
+                else:
+                    # Legacy fallback (older messages had no from_id)
+                    item["mine"] = bool(item.get("mine")) or item.get("from") == "me"
+                chat.append(item)
+
             return {
                 "me": {"device_id": self.device_id, "user_id": uid, "role": role,
                        "name": self.name if is_host else self.clients.get(uid, {}).get("name", "Phone"),
                        "ip": self.ip, "port": self.port,
-                       "portal_port": self.portal_port if is_host else None},
+                       "portal_port": self.portal_port if is_host else None,
+                       "network_mode": self.network_mode,
+                       "public_host": self.public_host,
+                       "wan_profile": self.wan_profile},
                 "settings": {"name": self.name,
                              "has_passcode": not hmac.compare_digest(self.auth, self._empty_auth),
                              "downloads_dir": self.downloads_dir if is_host else "",
-                             "default_dir": self.data_dir if is_host else ""},
+                             "default_dir": self.data_dir if is_host else "",
+                             "network_mode": self.network_mode,
+                             "public_host": self.public_host,
+                             "wan_profile": self.wan_profile},
                 "nearby": nearby, "network": network,
                 "my_files": my_files, "network_files": network_files,
                 "downloads": list(reversed(self.downloads[-40:])) if is_host else [],
-                "chat": self.chat[-100:],
+                "chat": chat,
             }

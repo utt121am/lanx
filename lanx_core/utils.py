@@ -33,8 +33,8 @@ def get_lan_ip():
     return "127.0.0.1"
 
 
-def valid_host_header(host_hdr, expected_port, lan_ip, conn=None):
-    """Verify Host header matches local interface IP, loopback, or mDNS hostname."""
+def valid_host_header(host_hdr, expected_port, lan_ip, conn=None, extra_hosts=None):
+    """Verify Host header matches local interface IP, loopback, mDNS hostname, or allowed local host."""
     host_hdr = (host_hdr or "").strip()
     if not host_hdr:
         return False
@@ -63,6 +63,15 @@ def valid_host_header(host_hdr, expected_port, lan_ip, conn=None):
                 allowed.add(sock_ip)
         except Exception:
             pass
+    for item in (extra_hosts or []):
+        item = str(item or "").strip().lower()
+        if not item:
+            continue
+        if item.startswith("[") and "]" in item:
+            item = item[1:item.find("]")]
+        elif ":" in item and item.count(":") == 1:
+            item = item.rsplit(":", 1)[0]
+        allowed.add(item)
     return hostname.lower() in {a.lower() for a in allowed if a}
 
 
