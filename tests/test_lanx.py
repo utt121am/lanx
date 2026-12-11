@@ -16,6 +16,7 @@ import time
 import unittest
 import zipfile
 
+from lanx_core import downloader
 from lanx_core.config import DEFAULT_PORTAL_PORT
 from lanx_core.crypto import sign_discovery, signed_headers
 from lanx_core.packager import PortalPackager
@@ -403,6 +404,75 @@ class TestPortalAndPackaging(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+
+class TestLinkDownloader(unittest.TestCase):
+    def test_capabilities_shape(self):
+        cap = downloader.capabilities()
+        for key in ("yt_dlp", "ffmpeg", "ready", "hint"):
+            self.assertIn(key, cap)
+        self.assertIsInstance(cap["ready"], bool)
+
+    def test_safe_url_rejects_non_http_and_private_targets(self):
+        for bad in ("", "not-a-url", "file:///etc/passwd", "ftp://example.com/x",
+                    "http://127.0.0.1:8321/", "http://localhost/",
+                    "http://192.168.1.5/", "http://[::1]/"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                downloader.safe_url(bad)
+
+    def test_format_args_produce_requested_containers(self):
+        mp3 = downloader._format_args("mp3")
+        self.assertIn("mp3", mp3)
+        self.assertTrue(any("bestaudio" in arg for arg in mp3))
+        self.assertIn("mp4", downloader._format_args("mp4"))
+        self.assertIn("mkv", downloader._format_args("mkv"))
+        with self.assertRaises(ValueError):
+            downloader._format_args("avi")
+
+    def test_quality_selection(self):
+        self.assertIn("height<=720", " ".join(downloader._format_args("mp4", "720")))
+        self.assertIn("height<=144", " ".join(downloader._format_args("mkv", "144")))
+        self.assertIn("320K", downloader._format_args("mp3", "320"))
+        self.assertIn("192K", downloader._format_args("mp3", "best"))
+        self.assertEqual(downloader.normalize_quality("mp4", "720p"), "720")
+        self.assertEqual(downloader.normalize_quality("mp3", "128"), "128")
+        for fmt, quality in (("mp4", "9999"), ("mp3", "720"), ("mp4", "128"),
+                             ("mp3", "best;rm -rf /")):
+            with self.subTest(fmt=fmt, quality=quality), self.assertRaises(ValueError):
+                downloader.normalize_quality(fmt, quality)
+        self.assertEqual(
+            downloader._qualities_from_formats(
+                [{"height": 360}, {"height": 720}, {"height": 720}, {"height": None}]),
+            [360, 720])
+
+    def test_downloader_status_snapshot_and_routes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state, server = start_test_node(tmpdir, "dlNode")
+            try:
+                snap = state.snapshot(state.device_id, "host")
+                self.assertIn("downloader", snap)
+                self.assertIn("capabilities", snap["downloader"])
+                self.assertIn("jobs", snap["downloader"])
+
+                st, _, body = http_req(state.port, "GET", "/api/downloader/status")
+                self.assertEqual(st, 200)
+                data = json.loads(body)
+                self.assertTrue(data["ok"])
+                self.assertIn("capabilities", data)
+
+                for path, payload in (
+                    ("/api/downloader/probe", {"url": "http://127.0.0.1/"}),
+                    ("/api/downloader/start", {"url": "http://127.0.0.1/", "format": "mp4"}),
+                    ("/api/downloader/start", {"url": "https://example.com/", "format": "avi"}),
+                ):
+                    st, _, _ = http_req(state.port, "POST", path, payload)
+                    self.assertEqual(st, 400, path)
+
+                st, _, _ = http_req(state.port, "POST", "/api/downloader/clear", {})
+                self.assertEqual(st, 200)
+            finally:
+                server.shutdown()
+                server.server_close()
 
 
 if __name__ == "__main__":

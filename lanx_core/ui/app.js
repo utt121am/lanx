@@ -5,6 +5,10 @@ let selectedUsers = {}, lastDlKey = '', lastChatKey = '', firstPoll = true;
 let cache = {}, pendingDlId = '', dirBrowserPath = '', dirBrowserCb = null;
 let dirParentPath = null, polling = false;
 let uploadJobs = [], nextUploadId = 1;
+let activeMode = localStorage.getItem('lanx-mode') === 'downloader' ? 'downloader' : 'p2p';
+let dlFormat = 'mp3', dlQuality = 'best', dlInfo = null;
+const DL_VIDEO_QUALITIES = [144,240,360,480,720,1080,1440,2160];
+const DL_AUDIO_QUALITIES = [64,128,192,320];
 
 const ESC_MAP = {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ESC_MAP[c]);
@@ -312,6 +316,9 @@ function render(){
     ).join('') : '<div class="empty">No messages yet</div>';
     if(atBottom) log.scrollTop = log.scrollHeight;
   }
+  if(isHost && $('dldirlabel') && S.settings.downloads_dir)
+    $('dldirlabel').textContent = S.settings.downloads_dir;
+  renderDownloader();
 }
 
 // Event delegation for dynamic panels
@@ -328,21 +335,24 @@ $('network').onclick = e => {
   if(b) api('/connection/remove', {id: b.dataset.disconnect}).then(() => { toast('Disconnected'); poll(); });
 };
 
-$('addpeerbtn').onclick = async () => {
-  const addr = $('peeraddr').value.trim();
-  if(!addr) return;
-  $('addpeerbtn').disabled = true;
-  const r = await api('/api/peer/add', {address: addr});
-  $('addpeerbtn').disabled = false;
-  if(r.ok){
-    $('peeraddr').value = '';
-    toast('Device found: ' + (r.peer && r.peer.name ? r.peer.name : addr) + '. Click Connect.');
-    poll();
-  }else{
-    toast(r.error || 'Could not add device');
-  }
-};
-$('peeraddr').addEventListener('keydown', e => { if(e.key === 'Enter') $('addpeerbtn').click(); });
+// Optional WAN "add device" controls: older UI versions ship without them.
+if($('addpeerbtn') && $('peeraddr')){
+  $('addpeerbtn').onclick = async () => {
+    const addr = $('peeraddr').value.trim();
+    if(!addr) return;
+    $('addpeerbtn').disabled = true;
+    const r = await api('/api/peer/add', {address: addr});
+    $('addpeerbtn').disabled = false;
+    if(r.ok){
+      $('peeraddr').value = '';
+      toast('Device found: ' + (r.peer && r.peer.name ? r.peer.name : addr) + '. Click Connect.');
+      poll();
+    }else{
+      toast(r.error || 'Could not add device');
+    }
+  };
+  $('peeraddr').addEventListener('keydown', e => { if(e.key === 'Enter') $('addpeerbtn').click(); });
+}
 
 function fileStreamUrl(fid){
   return location.origin + '/api/file/stream?id=' + encodeURIComponent(fid);
@@ -505,32 +515,34 @@ $('pickdldir').onclick = () => openDirBrowser(S.settings.downloads_dir, saveDefa
 $('browsedldir').onclick = () => openDirBrowser($('dldir').value || S.settings.downloads_dir, p => { $('dldir').value = p; dirEdited = true; });
 $('dldir').addEventListener('input', () => { dirEdited = true; });
 $('savedldir').onclick = () => saveDefaultDir($('dldir').value);
-$('savenetmode').onclick = async () => {
+// Optional WAN settings controls: guarded so a missing element never aborts app.js.
+if($('savenetmode')) $('savenetmode').onclick = async () => {
   const mode = $('netmode').value;
   const r = await api('/api/settings', {network_mode: mode});
   if(r.ok){ toast('Network mode saved: ' + (r.network_mode || mode).toUpperCase() + ' (restart recommended)'); poll(); }
   else toast(r.error || 'Could not save mode');
 };
-$('savewanprofile').onclick = async () => {
+if($('savewanprofile')) $('savewanprofile').onclick = async () => {
   const wan_profile = $('wanprofile').value;
   const r = await api('/api/settings', {wan_profile});
   if(r.ok){ toast('WAN profile saved: ' + (r.wan_profile || wan_profile)); poll(); }
   else toast(r.error || 'Could not save WAN profile');
 };
-$('savepublichost').onclick = async () => {
+if($('savepublichost')) $('savepublichost').onclick = async () => {
   const host = $('publichost').value.trim();
   const r = await api('/api/settings', {public_host: host});
   if(r.ok){ publicHostEdited = false; $('publichost').value = r.public_host || ''; toast('Public host saved'); poll(); }
   else toast(r.error || 'Could not save public host');
 };
-$('publichost').addEventListener('input', () => { publicHostEdited = true; });
-$('netmode').addEventListener('change', () => {
+if($('publichost')) $('publichost').addEventListener('input', () => { publicHostEdited = true; });
+if($('netmode')) $('netmode').addEventListener('change', () => {
   const wanMode = $('netmode').value === 'wan';
   if($('wanprofilefield')) $('wanprofilefield').style.display = wanMode ? '' : 'none';
   const pubUrl = $('wanprofile') && $('wanprofile').value === 'public_url';
   if($('publichostfield')) $('publichostfield').style.display = (wanMode && pubUrl) ? '' : 'none';
 });
-$('wanprofile').addEventListener('change', () => {
+if($('wanprofile')) $('wanprofile').addEventListener('change', () => {
+  if(!$('netmode')) return;
   const wanMode = $('netmode').value === 'wan';
   const pubUrl = $('wanprofile').value === 'public_url';
   if($('publichostfield')) $('publichostfield').style.display = (wanMode && pubUrl) ? '' : 'none';
@@ -909,7 +921,195 @@ $('portalchip').onclick = () => {
 };
 $('homelink').onclick = e => {
   e.preventDefault();
-  window.location.href = 'http://127.0.0.1:8321/';
+  localStorage.setItem('lanx-mode', 'p2p');
+  window.location.href = location.origin + '/';
 };
 
+// ---------------------------------------------------------------------------
+// Link Downloader mode (swap between P2P and URL downloader in the header).
+// ---------------------------------------------------------------------------
+
+function applyMode(mode, persist){
+  activeMode = mode === 'downloader' ? 'downloader' : 'p2p';
+  if(persist !== false) localStorage.setItem('lanx-mode', activeMode);
+  const isDl = activeMode === 'downloader';
+  if($('mode-p2p')) $('mode-p2p').style.display = isDl ? 'none' : '';
+  if($('mode-downloader')) $('mode-downloader').style.display = isDl ? '' : 'none';
+  $('modeswitch').querySelectorAll('[data-mode]').forEach(b => {
+    b.classList.toggle('active', b.dataset.mode === activeMode);
+  });
+  if(isDl) poll();
+}
+
+function renderQualities(){
+  const box = $('dlqualities');
+  if(!box) return;
+  const isAudio = dlFormat === 'mp3';
+  const values = isAudio ? DL_AUDIO_QUALITIES : DL_VIDEO_QUALITIES;
+  const available = dlInfo && Array.isArray(dlInfo.qualities) ? dlInfo.qualities : null;
+  const label = q => isAudio ? q + ' kbps' : q + 'p';
+  const options = ['best'].concat(values.map(String));
+  if(!options.includes(dlQuality)) dlQuality = 'best';
+  box.innerHTML = options.map(q => {
+    const usable = q === 'best' || isAudio || !available || available.includes(Number(q));
+    const text = q === 'best' ? (isAudio ? 'Best' : 'Best') : label(q);
+    const title = !usable ? 'Not offered by this link' : (q === 'best' ? 'Highest available' : label(q));
+    return '<button class="seg-tab' + (q === dlQuality ? ' active' : '') + '" data-q="' + q + '"' +
+      (usable ? '' : ' disabled') + ' title="' + title + '">' + esc(text) + '</button>';
+  }).join('');
+  const hint = $('dlqualityhint');
+  if(hint) hint.textContent = isAudio ? 'audio bitrate' : 'max resolution';
+  const note = $('dlqualitynote');
+  if(note){
+    note.textContent = isAudio
+      ? 'MP3 bitrate. "Best" extracts the highest-quality audio the source offers.'
+      : 'Resolution is an upper limit — the best stream at or below it is used. Greyed options are not offered by the probed link.';
+  }
+}
+
+function renderDlInfo(){
+  const box = $('dlinfo');
+  if(!box) return;
+  if(!dlInfo){ box.style.display = 'none'; box.innerHTML = ''; return; }
+  const secs = Number(dlInfo.duration) || 0;
+  const dur = secs ? Math.floor(secs / 60) + ':' + String(Math.floor(secs % 60)).padStart(2, '0') : '';
+  box.style.display = '';
+  box.innerHTML = '<b>' + esc(dlInfo.title || 'Untitled') + '</b> ' +
+    '<span>' + esc(dlInfo.extractor || 'link') + (dur ? ' · ' + dur : '') + '</span>' +
+    (dlInfo.formats && dlInfo.formats.length ? '<div style="margin-top:4px">Formats: ' +
+      esc(dlInfo.formats.slice(0, 6).join(', ')) + '</div>' : '');
+}
+
+function renderDownloader(){
+  if(!S || !S.downloader || !$('dljobs')) return;
+  const cap = S.downloader.capabilities || {};
+  const jobs = S.downloader.jobs || [];
+  const badge = $('dlcapbadge');
+  if(badge) badge.textContent = cap.ready ? 'tools ready' : 'setup needed';
+  const capBox = $('dlcap');
+  if(capBox){
+    capBox.className = 'dl-cap' + (cap.ready ? ' ok' : '');
+    capBox.textContent = cap.ready
+      ? 'yt-dlp ' + (cap.yt_dlp_version || '') + ' · ffmpeg ' + (cap.ffmpeg_version || '') + ' detected.'
+      : (cap.hint || 'yt-dlp and ffmpeg are required for link downloads.');
+  }
+  if(!changed('dljobs', jobs)) return;
+  const box = $('dljobs');
+  if(!jobs.length){
+    box.innerHTML = '<div class="empty">No downloads yet</div>';
+    return;
+  }
+  box.innerHTML = jobs.map(j => {
+    const active = j.status === 'downloading' || j.status === 'processing' || j.status === 'queued';
+    const rawPct = parseInt(String(j.percent || '').replace('%', '').trim(), 10);
+    const pct = active && !isNaN(rawPct) ? Math.max(0, Math.min(100, rawPct)) : (j.status === 'done' ? 100 : 0);
+    const pctStr = active ? esc(j.percent && j.percent !== 'NA' ? j.percent : '0%') : '';
+    const qLabel = !j.quality || j.quality === 'best' ? 'best'
+      : (j.format === 'mp3' ? j.quality + ' kbps' : j.quality + 'p');
+    const meta = [String(j.format || '').toUpperCase(), qLabel, j.size ? fmt(j.size) : '',
+                  j.speed, j.eta].filter(Boolean).join(' · ');
+    const action = active
+      ? '<button class="tiny icon-btn" data-dlcancel="' + esc(j.id) + '" title="Cancel">' + ICON.close + '</button>'
+      : (j.path ? '<button class="tiny icon-btn" data-dlcpath="' + esc(j.path) + '" title="Copy saved path">' + ICON.copy + '</button>' : '');
+    return '<div class="dl-job"><div class="dl-job-head"><div class="info">' +
+      '<b>' + esc(j.title || j.name || j.id) + '</b><small>' + esc(meta) +
+      (j.error ? ' · ' + esc(j.error) : '') + '</small></div>' +
+      '<span class="state ' + esc(j.status) + '">' + esc(j.status) + ' ' + pctStr + '</span>' +
+      action + '</div>' +
+      (active ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : '') +
+      (j.path ? '<small style="color:var(--muted);word-break:break-all">' + esc(j.path) + '</small>' : '') +
+      '</div>';
+  }).join('');
+}
+
+async function probeLink(){
+  const url = $('dlurl').value.trim();
+  if(!url){ toast('Paste a link first'); $('dlurl').focus(); return; }
+  $('dlprobe').disabled = true;
+  const r = await api('/api/downloader/probe', {url});
+  $('dlprobe').disabled = false;
+  if(!r.ok){ dlInfo = null; renderDlInfo(); toast(r.error || 'Could not read that link'); return; }
+  dlInfo = r.info || null;
+  renderDlInfo();
+  renderQualities();
+  const n = dlInfo && dlInfo.qualities ? dlInfo.qualities.length : 0;
+  toast('Link ready' + (n ? ' · ' + n + ' video qualities' : '') +
+        (dlInfo && dlInfo.title ? ': ' + dlInfo.title : ''), true);
+}
+
+async function startLinkDownload(){
+  const url = $('dlurl').value.trim();
+  if(!url){ toast('Paste a link first'); $('dlurl').focus(); return; }
+  $('dlstart').disabled = true;
+  const r = await api('/api/downloader/start', {
+    url: url, format: dlFormat, quality: dlQuality,
+    name: dlInfo && dlInfo.title ? dlInfo.title : '',
+    extractor: dlInfo && dlInfo.extractor ? dlInfo.extractor : '',
+  });
+  $('dlstart').disabled = false;
+  if(!r.ok){ toast(r.error || 'Could not start download'); return; }
+  toast('Download started (' + dlFormat.toUpperCase() + ')', true);
+  $('dlurl').value = '';
+  dlInfo = null;
+  renderDlInfo();
+  poll();
+}
+
+$('modeswitch').onclick = e => {
+  const b = e.target.closest('[data-mode]');
+  if(b) applyMode(b.dataset.mode);
+};
+$('dlformats').onclick = e => {
+  const b = e.target.closest('[data-fmt]');
+  if(!b) return;
+  dlFormat = b.dataset.fmt;
+  dlQuality = 'best';
+  $('dlformats').querySelectorAll('[data-fmt]').forEach(x => x.classList.toggle('active', x === b));
+  renderQualities();
+};
+$('dlqualities').onclick = e => {
+  const b = e.target.closest('button[data-q]');
+  if(!b || b.disabled) return;
+  dlQuality = b.dataset.q;
+  $('dlqualities').querySelectorAll('button[data-q]').forEach(x => x.classList.toggle('active', x === b));
+};
+$('dlurl').addEventListener('input', () => { dlInfo = null; renderDlInfo(); renderQualities(); });
+$('dlurl').addEventListener('keydown', e => {
+  if(e.key === 'Enter'){ e.preventDefault(); startLinkDownload(); }
+});
+$('dlpaste').onclick = async () => {
+  try{
+    const text = await navigator.clipboard.readText();
+    if(!text || !text.trim()){ toast('Clipboard is empty'); return; }
+    $('dlurl').value = text.trim();
+    await probeLink();
+  }catch(e){
+    toast('Clipboard blocked — paste the link with Ctrl+V');
+  }
+};
+$('dlprobe').onclick = probeLink;
+$('dlstart').onclick = startLinkDownload;
+$('dlclear').onclick = async () => {
+  const r = await api('/api/downloader/clear', {});
+  if(r.ok){ toast('Finished downloads cleared'); poll(); }
+};
+$('dljobs').onclick = e => {
+  const cancel = e.target.closest('[data-dlcancel]');
+  if(cancel){
+    api('/api/downloader/cancel', {id: cancel.dataset.dlcancel}).then(r => {
+      toast(r.ok ? 'Cancelled' : (r.error || 'Could not cancel'));
+      poll();
+    });
+    return;
+  }
+  const path = e.target.closest('[data-dlcpath]');
+  if(path) copyText(path.dataset.dlcpath, path, '✓ Path copied');
+};
+$('dldlchange').onclick = () => {
+  if(!S) return;
+  openDirBrowser(S.settings.downloads_dir, p => saveDefaultDir(p));
+};
+
+renderQualities();
+applyMode(activeMode, false);
 poll();

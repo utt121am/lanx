@@ -10,6 +10,10 @@
 <header>
   <div><a class="logo logo-link" id="homelink" href="http://127.0.0.1:8321/" title="Go to local LanX">Lan<span>X</span> <small style="font-size:11px;color:var(--muted)">v3</small></a>
     <div class="tagline">Simple local file sharing &amp; chat</div></div>
+  <div class="seg-tabs mode-switch" id="modeswitch" title="Switch between LAN file sharing and the link downloader">
+    <button class="seg-tab active" data-mode="p2p">LAN P2P</button>
+    <button class="seg-tab" data-mode="downloader">Downloader</button>
+  </div>
   <div class="who">
     <span class="chip" id="meinfo">connecting...</span>
     <span class="chip" id="secwarn" style="display:none;color:var(--warn);border-color:var(--warn)">No passcode</span>
@@ -29,7 +33,7 @@
   </div>
 </header>
 
-<main class="split">
+<main class="split" id="mode-p2p">
   <!-- Left Column: Files (Public, Private, Received switcher + Upload) -->
   <div class="col">
     <section class="panel" id="panel-library">
@@ -122,6 +126,60 @@
       <div id="downloads"><div class="empty">Nothing downloaded yet</div></div>
     </section>
   </div>
+</main>
+
+<main id="mode-downloader" class="dl-main" style="display:none">
+  <section class="panel dl-panel">
+    <h2>Link Downloader <span class="count" id="dlcapbadge">checking tools…</span></h2>
+    <p class="hint">Paste a video/photo link from a social site (or a direct media URL), pick a format, and save it to your Downloads folder. Converted files also appear under “Saved downloads” in LAN mode.</p>
+
+    <div class="field">
+      <label>Media link</label>
+      <div class="rowline">
+        <input id="dlurl" placeholder="https://…" autocomplete="off" spellcheck="false">
+        <button class="ghost icon-btn" id="dlpaste" title="Paste link from clipboard" aria-label="Paste link">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
+        </button>
+        <button class="ghost icon-btn" id="dlprobe" title="Read link info" aria-label="Read link info">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="dl-info" id="dlinfo" style="display:none"></div>
+
+    <div class="field">
+      <label>Output format</label>
+      <div class="seg-tabs" id="dlformats">
+        <button class="seg-tab active" data-fmt="mp3">MP3 <small>audio</small></button>
+        <button class="seg-tab" data-fmt="mp4">MP4 <small>video</small></button>
+        <button class="seg-tab" data-fmt="mkv">MKV <small>video</small></button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label>Quality <small id="dlqualityhint" style="color:var(--muted)">audio bitrate</small></label>
+      <div class="seg-tabs dl-qualities" id="dlqualities"></div>
+      <small class="hint" id="dlqualitynote" style="margin:4px 0 0">Resolution is an upper limit — the best available at or below it is used. Probe a link to see which qualities it offers.</small>
+    </div>
+
+    <div class="actions">
+      <button id="dlstart">Download</button>
+      <button class="ghost" id="dlclear">Clear finished</button>
+    </div>
+
+    <div class="pathbar" style="margin:14px 0 6px">
+      <span style="color:var(--muted)">Save to:</span>
+      <code id="dldirlabel">…</code>
+      <button class="tiny icon-btn" id="dldlchange" title="Change download folder" aria-label="Change download folder">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+      </button>
+    </div>
+
+    <div class="dl-cap" id="dlcap"></div>
+    <div class="dl-jobs" id="dljobs"><div class="empty">No downloads yet</div></div>
+
+    <p class="hint" style="margin:14px 0 0">Requires <code>yt-dlp</code> and <code>ffmpeg</code> installed on this computer. Install with <code>pip install -U yt-dlp</code> plus your OS package manager for ffmpeg, then restart LanX. Only public http(s) links are accepted — private/local network addresses are blocked.</p>
+  </section>
 </main>
 
 <div class="toast" id="toast"></div>

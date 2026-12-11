@@ -11,11 +11,12 @@ LanX is a zero-dependency, peer-to-peer LAN file-sharing and chat application bu
 3. [Web UI Sections & Controls](#web-ui-sections--controls)
 4. [Dedicated OS Download Portal (Port `4444`)](#dedicated-os-download-portal-port-4444)
 5. [Android App (`lanx-android.apk`)](#android-app-lanx-androidapk)
-6. [Security Architecture](#security-architecture)
-7. [HTTP API Reference](#http-api-reference)
-8. [CLI Options & Installation](#cli-options--installation)
-9. [Persistence & State Format](#persistence--state-format)
-10. [Building & Testing](#building--testing)
+6. [Link Downloader Mode](#link-downloader-mode)
+7. [Security Architecture](#security-architecture)
+8. [HTTP API Reference](#http-api-reference)
+9. [CLI Options & Installation](#cli-options--installation)
+10. [Persistence & State Format](#persistence--state-format)
+11. [Building & Testing](#building--testing)
 
 ---
 
@@ -32,6 +33,7 @@ LanX/
 │   ├── __init__.py              # Package metadata exports (APP_NAME, VERSION)
 │   ├── config.py                # Ports, timeouts, limits, regexes, RFC 3526 DH prime
 │   ├── crypto.py                # PBKDF2 key derivation, DH validation, HMAC signing
+│   ├── downloader.py            # Optional link downloader (yt-dlp + ffmpeg) → mp3/mp4/mkv
 │   ├── utils.py                 # LAN IP probe, filename/path sanitization, Host check, atomic JSON I/O
 │   ├── state.py                 # AppState persistence, sessions, visibility, replay cache, rate limiter
 │   ├── net.py                   # Signed HTTP client helpers, discovery, gossip, janitor threads
@@ -185,6 +187,34 @@ Implemented in [MainActivity.java](file:///home/uttamnayek/Work_uttam/LanX/andro
 
 ---
 
+## Link Downloader Mode
+
+The header has a two-way **LAN P2P / Downloader** switch (`#modeswitch`). It swaps the entire main view between the P2P dashboard (`#mode-p2p`) and the link downloader (`#mode-downloader`); the choice is persisted in `localStorage` (`lanx-mode`). No P2P state is changed by switching modes — discovery, gossip and connections keep running in the background.
+
+### Optional tools
+LanX core remains dependency-free. `lanx_core/downloader.py` only shells out when the two optional tools are present:
+
+| Tool | Purpose | Detection |
+| --- | --- | --- |
+| `yt-dlp` | Site extraction and media fetch | `yt-dlp` on PATH, else importable `yt_dlp` module (`python -m yt_dlp`) |
+| `ffmpeg` | MP3 extraction, stream merge/remux, container fallback | `ffmpeg` on PATH |
+
+`capabilities()` caches detection for 30 seconds and reports versions plus an install hint to the UI. Missing tools produce an explicit error instead of a silent failure; LAN P2P is completely unaffected.
+
+### Flow
+1. `POST /api/downloader/probe` → `downloader.probe()` runs yt-dlp with `--dump-single-json --skip-download` (60 s timeout) and returns title, duration, thumbnail, extractor and a short format list.
+2. `POST /api/downloader/start` → `downloader.start()` validates the URL and format, creates a job and starts a background thread.
+3. The thread runs yt-dlp with `--ignore-config --no-playlist --restrict-filenames --no-part` and a custom `--progress-template`, updating the job (`downloading` → `processing` → `done`/`failed`/`cancelled`). Output goes to a private `tempfile.mkdtemp()` directory.
+4. `--remux-video`/`--merge-output-format` request the container directly; `_ensure_format()` uses ffmpeg as a fallback so the final extension always matches MP3/MP4/MKV. The file is moved to `state.downloads_dir` via `unique_path()` and appended to `state.downloads` (so it appears under Saved downloads in LAN mode).
+5. `GET /api/state` includes `downloader: {capabilities, jobs, downloads_dir}`; `POST /api/downloader/cancel` terminates the subprocess; `POST /api/downloader/clear` drops finished jobs.
+
+### Hardening
+- Only `http://`/`https://` URLs are accepted. `safe_url()` resolves the host and rejects loopback, private, link-local, reserved, multicast and unspecified IPs (basic SSRF protection). The URL is passed as a single argv element — never through a shell — and `--ignore-config` prevents user config files from adding `--exec` hooks.
+- Input is bounded (URL ≤ 4096 chars, title via `safe_filename()`, output via `unique_path()`); jobs are capped to the 25 most recent in snapshots; temporary directories are always removed in `finally`.
+- Limitation: yt-dlp may follow redirects after the initial check, so this is not a complete SSRF sandbox. Only use the downloader on a trusted network/account. Respect source-site terms; on some sites yt-dlp may need a JS runtime or login cookies.
+
+---
+
 ## Security Architecture
 
 1. **Zero Wire Credential Exposure**:
@@ -233,6 +263,12 @@ Implemented in [MainActivity.java](file:///home/uttamnayek/Work_uttam/LanX/andro
   - `POST /connection/request`, `/connection/accepted`, `/connection/rejected` (`peer_auth` signed)
   - `POST /connection/removed`, `/gossip`, `/chat`, `GET /api/file-manifest`, `GET /api/file-chunk` (`peer_pair` signed)
   - `POST /api/chat` (user/host), `POST /api/settings` (host; includes `network_mode`, `public_host`, downloads dir, name, passcode)
+
+ - **Link Downloader** (host; optional tools):
+   - `GET /api/downloader/status` — tool availability, versions, recent jobs, downloads dir
+   - `POST /api/downloader/probe` — `{"url": ...}` → title/duration/thumbnail/extractor/formats
+   - `POST /api/downloader/start` — `{"url": ..., "format": "mp3|mp4|mkv", "name"?: ...}` → job
+   - `POST /api/downloader/cancel` — `{"id": ...}`; `POST /api/downloader/clear` — forget finished jobs
 
 ### Download Portal (`4444`)
 - `GET /`, `/index.html`, `/style.css`, `/portal.js`
@@ -299,7 +335,8 @@ State is serialized inside `AppState.lock` via `json.dumps()` and written atomic
 - `files` (includes per-file `share_token` for public download links), `catalog` (no `share_token`), `deleted`, `hidden`, `clients`, `downloads`, `chat` (last 100 messages)
 
 ### Current status / next implementation notes (for next dev/AI)
-- **Implemented now:** LAN/WAN mode toggle, manual peer add (`/api/peer/add` + `/api/peer-info`), public-host-aware URL/Host handling, token-gated public file download link (`/api/file/share-link` -> `/public/file`).
+- **Implemented now:** LAN/WAN mode toggle, manual peer add (`/api/peer/add` + `/api/peer-info`), public-host-aware URL/Host handling, token-gated public file download link (`/api/file/share-link` -> `/public/file`), and the swappable Link Downloader mode (optional yt-dlp/ffmpeg).
+- Downloader jobs live in memory only (not in `.lanx_state.json`); completed files are appended to `state.downloads` so they survive restarts as Saved downloads.
 - **WAN behavior:** discovery is off in WAN mode by design; use manual address + Connect. Existing DH+HMAC peer auth remains.
 - **Not implemented yet (recommended next):**
   - Native HTTPS/TLS option (currently rely on reverse proxy/VPN).

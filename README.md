@@ -17,6 +17,7 @@ Run LanX on your computers, connect devices over the LAN (or pair a phone by sca
 - **Parallel chunked transfers & SHA-256 verification** — files larger than 1 MB are transferred in up to 6 parallel 256 KB chunks and checksum-verified with SHA-256 before being finalized.
 - **Built-in QR code phone pairing** — generate an SVG QR code (Versions 1–15, ECC Level L) so phones on the same Wi-Fi can join from their browser with one scan.
 - **Network chat** — real-time messaging across connected peers.
+- **Swappable UI: LAN P2P ↔ Link Downloader** — switch modes from the header, paste a social-media or direct media link, and save it as **MP3 / MP4 / MKV** into your Downloads folder. Uses optional `yt-dlp` + `ffmpeg`; the core stays zero-dependency.
 - **LAN/WAN modes** — LAN auto-discovery (UDP), WAN Private P2P (manual/Tailscale/VPN), or WAN Public URL (token link via Cloudflare Tunnel/reverse proxy).
 - **No login required** — download, run, and use the UI directly (no admin unlock step).
 - **Optional passcode isolation** — devices using a different passcode cannot complete peer handshake/access passcode-protected peer sharing.
@@ -28,6 +29,7 @@ Run LanX on your computers, connect devices over the LAN (or pair a phone by sca
 ## Requirements
 
 - **Python 3.7+** (tested on Python 3.12)
+- **Optional, only for Link Downloader mode:** `yt-dlp` and `ffmpeg` on your PATH (`pip install -U yt-dlp`; install ffmpeg via your OS package manager). LAN P2P sharing works without them.
 - Devices on the same LAN / Wi-Fi subnet with **client / AP isolation disabled**
 - Firewall allowing:
   - **UDP `45231`** (device discovery)
@@ -106,6 +108,15 @@ python3 lanx.py --passcode my-secret-code
 ```
 No login/unlock is required to use the local UI.
 
+### 6. Link Downloader mode (social-media link → MP3 / MP4 / MKV)
+1. In the header, click **Downloader** to swap the whole UI from LAN P2P to the downloader (click **LAN P2P** to swap back). The choice is remembered in your browser.
+2. Install `yt-dlp` and `ffmpeg` once on the computer running LanX, then restart LanX. The banner at the top of the downloader tells you whether the tools were detected.
+3. Paste a link from a video/photo site (or a direct `http(s)` media URL). Optionally click the search button to read the title/duration/available formats.
+4. Pick **MP3** (audio), **MP4**, or **MKV**, then click **Download**. Progress, speed and ETA update live; a running job can be cancelled.
+5. Files are saved into the configured **Downloads folder** (change it with the folder button) and also appear under **Saved downloads** in LAN P2P mode. Use **Copy path** on a finished job to get the exact location.
+
+Notes: only public `http(s)` links are accepted — private/loopback/LAN addresses are rejected to prevent local-network probing. LanX passes the URL to `yt-dlp` as a single argument with config files ignored. Downloading content may be subject to the source site's terms of use; only download material you are allowed to save. Site support and available qualities depend on the installed `yt-dlp` version (some sites may require additional JS runtime or login cookies).
+
 ---
 
 ## Command-Line Options
@@ -146,6 +157,7 @@ LanX/
 │   ├── __init__.py      Package exports
 │   ├── config.py        Constants, validation patterns, DH parameters
 │   ├── crypto.py        PBKDF2 key derivation, DH key exchange, HMAC signing
+│   ├── downloader.py    Optional yt-dlp/ffmpeg link downloader (mp3/mp4/mkv)
 │   ├── utils.py         Network, filesystem, chunking, and atomic JSON helpers
 │   ├── state.py         AppState persistence, sessions, visibility, nonces
 │   ├── net.py           HTTP client helpers, discovery, gossip, janitor threads

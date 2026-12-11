@@ -47,7 +47,7 @@ _PYPROJECT_FALLBACK = (
 
 _CORE_MODULES = (
     "__init__.py", "assets.py", "cli.py", "config.py", "crypto.py",
-    "net.py", "packager.py", "portal.py", "qr.py", "server.py",
+    "downloader.py", "net.py", "packager.py", "portal.py", "qr.py", "server.py",
     "state.py", "transfer.py", "utils.py",
 )
 _UI_FILES = ("app.js", "index.html", "portal.html", "portal.js", "style.css")

@@ -11,6 +11,7 @@ import socket
 import threading
 import time
 
+from . import downloader
 from .config import INFO_TTL, MAX_NONCES, NONCE_RE, PEER_SIG_WINDOW, PEER_TIMEOUT, SHA256_RE
 from .crypto import auth_hash
 from .utils import get_lan_ip, load_json, save_raw, valid_id
@@ -242,6 +243,8 @@ class AppState:
     def snapshot(self, uid, role="host"):
         now = time.time()
         is_host = role == "host"
+        dl_status = downloader.status(self) if is_host else {
+            "capabilities": downloader.capabilities(), "jobs": [], "downloads_dir": ""}
         with self.lock:
             nearby = []
             if is_host:
@@ -324,4 +327,5 @@ class AppState:
                 "my_files": my_files, "network_files": network_files,
                 "downloads": list(reversed(self.downloads[-40:])) if is_host else [],
                 "chat": chat,
+                "downloader": dl_status,
             }

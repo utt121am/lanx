@@ -13,6 +13,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
+from . import downloader
 from .assets import get_ui_asset
 from .config import (
     CHUNK_SIZE,
@@ -1277,6 +1278,39 @@ class LanXHandler(BaseHTTPRequestHandler):
             return
         self._respond(200, {"url": url, "svg": svg})
 
+    # -- optional link downloader (yt-dlp + ffmpeg) --------------------------- #
+
+    def _get_downloader_status(self, parsed):
+        self._respond(200, {"ok": True, **downloader.status(self.state)})
+
+    def _post_downloader_probe(self, parsed, body, uid, role):
+        try:
+            info = downloader.probe(body.get("url", ""))
+        except Exception as exc:
+            self._respond(400, {"error": str(exc)})
+            return
+        self._respond(200, {"ok": True, "info": info})
+
+    def _post_downloader_start(self, parsed, body, uid, role):
+        try:
+            job = downloader.start(
+                self.state, body.get("url", ""),
+                body.get("format", "mp4"), str(body.get("name", "") or ""),
+                str(body.get("extractor", "") or ""), body.get("quality", "best"))
+        except Exception as exc:
+            self._respond(400, {"error": str(exc)})
+            return
+        self._respond(200, {"ok": True, "job": job})
+
+    def _post_downloader_cancel(self, parsed, body, uid, role):
+        ok = downloader.cancel(body.get("id", ""))
+        self._respond(200 if ok else 400,
+                      {"ok": ok, "error": "" if ok else "Job not found or already finished"})
+
+    def _post_downloader_clear(self, parsed, body, uid, role):
+        downloader.clear()
+        self._respond(200, {"ok": True})
+
 
 _GET_ROUTES = {
     "/": LanXHandler._get_ui,
@@ -1292,6 +1326,7 @@ _GET_ROUTES = {
     "/public/file": LanXHandler._get_public_file,
     "/api/file-manifest": LanXHandler._get_peer_file,
     "/api/file-chunk": LanXHandler._get_peer_file,
+    "/api/downloader/status": LanXHandler._get_downloader_status,
 }
 
 _POST_ROUTES = {
@@ -1319,4 +1354,8 @@ _POST_ROUTES = {
     "/connection/removed": ("peer_pair", LanXHandler._post_conn_removed),
     "/gossip": ("peer_pair", LanXHandler._post_gossip),
     "/chat": ("peer_pair", LanXHandler._post_peer_chat),
+    "/api/downloader/probe": ("host", LanXHandler._post_downloader_probe),
+    "/api/downloader/start": ("host", LanXHandler._post_downloader_start),
+    "/api/downloader/cancel": ("host", LanXHandler._post_downloader_cancel),
+    "/api/downloader/clear": ("host", LanXHandler._post_downloader_clear),
 }
