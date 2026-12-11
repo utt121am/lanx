@@ -232,6 +232,16 @@ class TestLanXSecurityAndMesh(unittest.TestCase):
         st, _, _ = http_req(self.state_a.port, "POST", "/api/file/visibility", {"id": fid, "visibility": "public"})
         self.assertEqual(st, 200)
 
+        head_st, head_hdrs, head_body = http_req(self.state_a.port, "HEAD", f"/api/file/stream?id={fid}")
+        self.assertEqual(head_st, 200)
+        self.assertEqual(head_hdrs.get("Content-Length"), str(len(payload_bytes)))
+        self.assertIn("attachment; filename=", head_hdrs.get("Content-Disposition", ""))
+        self.assertEqual(head_body, b"")
+
+        stream_st, _, stream_body = http_req(self.state_a.port, "GET", f"/api/file/stream?id={fid}")
+        self.assertEqual(stream_st, 200)
+        self.assertEqual(stream_body, payload_bytes)
+
         with self.state_a.lock:
             g_payload = {
                 "from": self.state_a.device_id, "name": self.state_a.name, "port": self.state_a.port,
@@ -373,14 +383,31 @@ class TestPortalAndPackaging(unittest.TestCase):
             self.assertEqual(st, 200)
             self.assertIn(b"Invoke-WebRequest", ps1)
 
-            # Verify Android APK is served cleanly from releases/
+            # Verify Android APK matches releases/lanx-android.apk on disk
             st, apk_hdrs, apk_bytes = http_req(port, "GET", "/download/lanx-android.apk")
             self.assertEqual(st, 200)
             self.assertIn("android.package-archive", apk_hdrs.get("Content-Type", ""))
+            apk_disk = os.path.join(os.path.dirname(os.path.dirname(__file__)), "releases", "lanx-android.apk")
+            with open(apk_disk, "rb") as handle:
+                self.assertEqual(apk_bytes, handle.read())
             with zipfile.ZipFile(io.BytesIO(apk_bytes)) as zf:
                 apk_names = set(zf.namelist())
                 self.assertIn("AndroidManifest.xml", apk_names)
                 self.assertIn("classes.dex", apk_names)
+
+            # Verify EVERY listed package supports HEAD + GET with matching size & SHA-256
+            for pkg in meta["packages"]:
+                url_path = pkg["url"]
+                h_st, h_hdrs, h_body = http_req(port, "HEAD", url_path)
+                self.assertEqual(h_st, 200, url_path)
+                self.assertEqual(h_hdrs.get("Content-Length"), str(pkg["size"]), url_path)
+                self.assertIn("attachment; filename=", h_hdrs.get("Content-Disposition", ""), url_path)
+                self.assertEqual(h_body, b"", url_path)
+
+                g_st, _, g_body = http_req(port, "GET", url_path)
+                self.assertEqual(g_st, 200, url_path)
+                self.assertEqual(len(g_body), pkg["size"], url_path)
+                self.assertEqual(hashlib.sha256(g_body).hexdigest(), pkg["sha256"], url_path)
 
             # Isolation: main UI/admin endpoints must NOT exist on portal port
             st, _, _ = http_req(port, "GET", "/api/state")

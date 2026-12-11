@@ -89,10 +89,13 @@ def discovery_sender(state):
             sig = sign_discovery(
                 state.auth_bytes(), state.device_id, state.name, state.port, ts, nonce
             )
-            payload = json.dumps({
+            beacon = {
                 "id": state.device_id, "name": state.name,
                 "port": state.port, "ts": ts, "nonce": nonce, "sig": sig,
-            }).encode("utf-8")
+            }
+            if state.portal_port:
+                beacon["portal_port"] = state.portal_port
+            payload = json.dumps(beacon).encode("utf-8")
         for target in targets:
             try:
                 sock.sendto(payload, target)

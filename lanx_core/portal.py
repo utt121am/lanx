@@ -76,9 +76,13 @@ class PortalHandler(BaseHTTPRequestHandler):
             for key, value in (extra_headers or {}).items():
                 self.send_header(key, value)
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != "HEAD":
+                self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             self.close_connection = True
+
+    def do_HEAD(self):
+        self.do_GET()
 
     def do_GET(self):
         if not self._valid_host_header():
@@ -148,6 +152,7 @@ class PortalHandler(BaseHTTPRequestHandler):
                 return
             self._respond(200, data, content_type, {
                 "Content-Disposition": f'attachment; filename="{safe_name}"',
+                "Accept-Ranges": "none",
             })
             return
 

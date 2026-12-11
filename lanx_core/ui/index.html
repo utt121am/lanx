@@ -3,28 +3,44 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LanX - Simple LAN File Sharing</title>
+<title>LanX — LAN P2P &amp; Media Downloader</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header>
-  <div><a class="logo logo-link" id="homelink" href="http://127.0.0.1:8321/" title="Go to local LanX">Lan<span>X</span> <small style="font-size:11px;color:var(--muted)">v3</small></a>
-    <div class="tagline">Simple local file sharing &amp; chat</div></div>
-  <div class="seg-tabs mode-switch" id="modeswitch" title="Switch between LAN file sharing and the link downloader">
-    <button class="seg-tab active" data-mode="p2p">LAN P2P</button>
-    <button class="seg-tab" data-mode="downloader">Downloader</button>
+  <div class="brand-wrap">
+    <a class="logo logo-link" id="homelink" href="http://127.0.0.1:8321/" title="Go to local LanX">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><line x1="8.3" y1="10.9" x2="15.7" y2="6.1"/><line x1="8.3" y1="13.1" x2="15.7" y2="17.9"/></svg>
+      </span>
+      <span class="brand-name">Lan<span>X</span></span>
+      <small class="ver-pill">v3</small>
+    </a>
+    <div class="tagline">Fast LAN P2P sharing &amp; link media downloader</div>
   </div>
+
+  <div class="seg-tabs mode-switch" id="modeswitch" title="Switch between LAN file sharing and the link downloader">
+    <button class="seg-tab active" data-mode="p2p">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
+      <span>LAN P2P</span>
+    </button>
+    <button class="seg-tab" data-mode="downloader">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      <span>Downloader</span>
+    </button>
+  </div>
+
   <div class="who">
-    <span class="chip" id="meinfo">connecting...</span>
-    <span class="chip" id="secwarn" style="display:none;color:var(--warn);border-color:var(--warn)">No passcode</span>
+    <span class="chip status-chip" id="meinfo">connecting…</span>
+    <span class="chip warn-chip" id="secwarn" style="display:none">No passcode</span>
     <button class="ghost icon-btn" id="portalchip" style="display:none" title="Open OS Download Portal (:4444)" aria-label="Open OS Download Portal">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
       <span id="portalportlabel">:4444</span>
     </button>
-    <button class="ghost icon-btn" id="qrbtn" title="QR / Download portal scanner" aria-label="Open QR scanner">
+    <button class="ghost icon-btn" id="qrbtn" title="QR / Download portal" aria-label="Open QR dialog">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM17 17h4v4h-4zM14 20h3"/></svg>
     </button>
-    <button class="ghost icon-btn" id="theme" title="Toggle Light/Dark theme" aria-label="Toggle theme">
+    <button class="ghost icon-btn" id="theme" title="Toggle theme" aria-label="Toggle theme">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
     </button>
     <button class="ghost icon-btn" id="settingsbtn" title="Settings" aria-label="Settings">
@@ -34,29 +50,39 @@
 </header>
 
 <main class="split" id="mode-p2p">
-  <!-- Left Column: Files (Public, Private, Received switcher + Upload) -->
+  <!-- Left Column: Files (Upload + Private / Public / Received tabs) -->
   <div class="col">
     <section class="panel" id="panel-library">
-      <h2>Files <span class="count" id="mycount"></span></h2>
-      <p class="hint">Private first. Share when ready.</p>
-      <div class="drop" id="drop">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-right:6px"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-        Drop files here or click to upload
+      <div class="panel-head">
+        <div>
+          <h2>Files <span class="count" id="mycount"></span></h2>
+          <p class="hint">Uploads start in Private. Switch visibility to share on your LAN.</p>
+        </div>
       </div>
+
+      <div class="drop" id="drop">
+        <div class="drop-icon">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        </div>
+        <div class="drop-title">Drop files here or click to upload</div>
+        <div class="drop-sub">Parallel chunked transfer · SHA-256 verified</div>
+      </div>
+
       <div class="actions">
         <button class="ghost icon-btn" id="pickfiles" title="Upload files">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
-          <span>Files</span>
+          <span>Choose files</span>
         </button>
         <button class="ghost icon-btn" id="pickfolder" title="Upload folder">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-          <span>Folder</span>
+          <span>Choose folder</span>
         </button>
       </div>
       <input type="file" id="fileinput" multiple hidden>
       <input type="file" id="folderinput" webkitdirectory directory multiple hidden>
+
       <div class="text-bar">
-        <input id="textnote" placeholder="Add text or copy text to attach to Private…" maxlength="50000">
+        <input id="textnote" placeholder="Attach text snippet or note to Private…" maxlength="50000">
         <button class="ghost icon-btn" id="pastenote" title="Paste clipboard text to Private" aria-label="Paste clipboard to Private">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>
         </button>
@@ -68,6 +94,7 @@
         <input type="checkbox" id="autocopy" checked>
         <span>Auto-attach copied text to Private</span>
       </label>
+
       <div id="uploads" class="uploads" style="display:none"></div>
 
       <div class="seg-tabs" id="filetabs">
@@ -88,7 +115,7 @@
       <div id="tab-received" style="display:none">
         <div class="pathbar" id="net-pathbar">
           <span style="color:var(--muted)">Save to:</span>
-          <code id="savepath">...</code>
+          <code id="savepath">…</code>
           <button class="tiny icon-btn" id="pickdldir" title="Change save folder" aria-label="Change save folder">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
           </button>
@@ -101,19 +128,27 @@
   <!-- Right Column: Devices, Chat, Saved Downloads -->
   <div class="col">
     <section class="panel" id="panel-connections">
-      <h2>Devices <span class="count" id="netcount"></span></h2>
-      <p class="hint">Nearby devices on your Wi-Fi. Connect to share files and chat.</p>
-      <div id="nearby"><div class="empty">Looking for devices...</div></div>
-      <h2 style="margin-top:16px">Connected</h2>
+      <div class="panel-head">
+        <div>
+          <h2>Devices <span class="count" id="netcount"></span></h2>
+          <p class="hint">Nearby devices on your Wi-Fi. Connect to exchange files and chat.</p>
+        </div>
+      </div>
+      <div id="nearby"><div class="empty">Scanning Wi-Fi for nearby devices…</div></div>
+      <h2 class="subhead">Connected</h2>
       <div id="network"><div class="empty">No devices connected yet</div></div>
     </section>
 
     <section class="panel">
-      <h2>Chat</h2>
-      <p class="hint">Send messages to connected devices.</p>
+      <div class="panel-head">
+        <div>
+          <h2>Chat</h2>
+          <p class="hint">Real-time messages across connected LAN devices.</p>
+        </div>
+      </div>
       <div class="chatlog" id="chatlog"><div class="empty">No messages yet</div></div>
       <div class="chatbar">
-        <input id="chattext" placeholder="Type a message..." maxlength="500">
+        <input id="chattext" placeholder="Type a message…" maxlength="500">
         <button class="icon-btn" id="chatsend" title="Send message" aria-label="Send message">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
         </button>
@@ -121,8 +156,12 @@
     </section>
 
     <section class="panel" id="panel-downloads">
-      <h2>Saved downloads</h2>
-      <p class="hint">Files saved on this computer.</p>
+      <div class="panel-head">
+        <div>
+          <h2>Saved downloads</h2>
+          <p class="hint">Files saved to this device (from LAN peers &amp; Link Downloader).</p>
+        </div>
+      </div>
       <div id="downloads"><div class="empty">Nothing downloaded yet</div></div>
     </section>
   </div>
@@ -130,21 +169,26 @@
 
 <main id="mode-downloader" class="dl-main" style="display:none">
   <section class="panel dl-panel">
-    <h2>Link Downloader <span class="count" id="dlcapbadge">checking tools…</span></h2>
-    <p class="hint">Paste a video/photo link from a social site (or a direct media URL), pick a format, and save it to your Downloads folder. Converted files also appear under “Saved downloads” in LAN mode.</p>
+    <div class="dl-header">
+      <div>
+        <h2>Link Downloader <span class="badge selected" id="dlcapbadge">checking tools…</span></h2>
+        <p class="hint">Paste a video or audio link, inspect available qualities, and save as MP3, MP4, or MKV.</p>
+      </div>
+    </div>
 
     <div class="field">
-      <label>Media link</label>
+      <label for="dlurl">Media link</label>
       <div class="rowline">
         <input id="dlurl" placeholder="https://…" autocomplete="off" spellcheck="false">
         <button class="ghost icon-btn" id="dlpaste" title="Paste link from clipboard" aria-label="Paste link">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
         </button>
-        <button class="ghost icon-btn" id="dlprobe" title="Read link info" aria-label="Read link info">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        <button class="ghost icon-btn" id="dlprobe" title="Inspect link info &amp; qualities" aria-label="Inspect link info">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
         </button>
       </div>
     </div>
+
     <div class="dl-info" id="dlinfo" style="display:none"></div>
 
     <div class="field">
@@ -159,11 +203,14 @@
     <div class="field">
       <label>Quality <small id="dlqualityhint" style="color:var(--muted)">audio bitrate</small></label>
       <div class="seg-tabs dl-qualities" id="dlqualities"></div>
-      <small class="hint" id="dlqualitynote" style="margin:4px 0 0">Resolution is an upper limit — the best available at or below it is used. Probe a link to see which qualities it offers.</small>
+      <small class="hint" id="dlqualitynote" style="margin:6px 0 0;display:block">Resolution is an upper limit — the best available at or below it is used. Probe a link to see which qualities it offers.</small>
     </div>
 
     <div class="actions">
-      <button id="dlstart">Download</button>
+      <button class="icon-btn" id="dlstart">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>Download</span>
+      </button>
       <button class="ghost" id="dlclear">Clear finished</button>
     </div>
 
@@ -176,9 +223,9 @@
     </div>
 
     <div class="dl-cap" id="dlcap"></div>
-    <div class="dl-jobs" id="dljobs"><div class="empty">No downloads yet</div></div>
+    <div class="dl-jobs" id="dljobs"><div class="empty">No link downloads yet</div></div>
 
-    <p class="hint" style="margin:14px 0 0">Requires <code>yt-dlp</code> and <code>ffmpeg</code> installed on this computer. Install with <code>pip install -U yt-dlp</code> plus your OS package manager for ffmpeg, then restart LanX. Only public http(s) links are accepted — private/local network addresses are blocked.</p>
+    <p class="hint" style="margin:14px 0 0">Requires <code>yt-dlp</code> and <code>ffmpeg</code> installed on this computer. Only public <code>http(s)</code> links are accepted — private/local network targets are blocked.</p>
   </section>
 </main>
 
@@ -187,15 +234,15 @@
 <!-- Floating Settings Modal -->
 <div class="modal" id="settingsmodal">
   <div class="box left" id="panel-settings">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
+    <div class="modal-head">
       <h2>Settings</h2>
       <button class="tiny icon-btn" id="settingsclose" title="Close" aria-label="Close settings">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
     </div>
-    <p class="hint">All devices in a private group must use the same passcode.</p>
+    <p class="hint">Devices using the same shared passcode can discover and connect over LAN.</p>
     <div class="field">
-      <label>Device name</label>
+      <label for="myname">Device name</label>
       <div class="rowline">
         <input id="myname" maxlength="60">
         <button class="ghost icon-btn" id="savename" title="Save name" aria-label="Save name">
@@ -204,7 +251,7 @@
       </div>
     </div>
     <div class="field">
-      <label>Passcode <small id="passstatus" style="color:var(--muted);margin-left:6px"></small></label>
+      <label for="passcode">Passcode <small id="passstatus" style="color:var(--muted);margin-left:6px"></small></label>
       <div class="rowline">
         <input id="passcode" type="password" maxlength="128" autocomplete="new-password" placeholder="Enter passcode (blank for none)">
         <button class="ghost icon-btn" id="savepass" title="Save passcode" aria-label="Save passcode">
@@ -213,7 +260,7 @@
       </div>
     </div>
     <div class="field">
-      <label>Download folder</label>
+      <label for="dldir">Download folder</label>
       <div class="rowline">
         <input id="dldir">
         <button class="ghost icon-btn" id="browsedldir" title="Browse folder" aria-label="Browse folder">
@@ -224,12 +271,10 @@
         </button>
       </div>
     </div>
-
   </div>
 </div>
 
-
-
+<!-- QR Modal -->
 <div class="modal" id="qrmodal">
   <div class="box">
     <div class="modal-head">
@@ -248,8 +293,8 @@
       <span class="chip" id="qrwifi">Same Wi-Fi</span>
       <span class="chip" id="qrexpire">Single-use · 10:00</span>
     </div>
-    <div class="cmd-box" style="margin-bottom:12px">
-      <code id="qrlink">Generating...</code>
+    <div class="cmd-box" style="margin-bottom:4px">
+      <code id="qrlink">Generating…</code>
       <button class="tiny icon-btn" id="qrcopy" title="Copy link" aria-label="Copy QR link">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
       </button>
@@ -260,12 +305,13 @@
   </div>
 </div>
 
+<!-- Save File Modal -->
 <div class="modal" id="dlmodal">
   <div class="box left">
     <h2>Save file</h2>
     <p class="hint" id="dlfileinfo" style="margin-bottom:10px"></p>
     <div class="field" id="dlfolder-field">
-      <label>Save to folder</label>
+      <label for="dlfolder">Save to folder</label>
       <div class="rowline">
         <input id="dlfolder" placeholder="/path/to/folder">
         <button class="ghost icon-btn" id="dlbrowse" title="Browse folder" aria-label="Browse folder">
@@ -274,7 +320,7 @@
       </div>
     </div>
     <div class="field">
-      <label>File name</label>
+      <label for="dlfilename">File name</label>
       <input id="dlfilename">
     </div>
     <div class="actions" style="margin-top:14px">
@@ -285,6 +331,7 @@
   </div>
 </div>
 
+<!-- Folder Browser Modal -->
 <div class="modal" id="dirmodal">
   <div class="box left">
     <h2>Choose folder</h2>
@@ -296,7 +343,7 @@
     <div class="dirlist" id="dirlist"></div>
     <div class="field">
       <div class="rowline">
-        <input id="newdirname" placeholder="New folder name...">
+        <input id="newdirname" placeholder="New folder name…">
         <button class="ghost" id="newdirbtn">Create</button>
       </div>
     </div>

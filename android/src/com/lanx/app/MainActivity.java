@@ -40,6 +40,7 @@ import org.json.JSONObject;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.MulticastSocket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -80,6 +81,7 @@ public class MainActivity extends Activity {
         String name;
         String ip;
         int port;
+        int portalPort = 4444;
         long lastSeen;
     }
 
@@ -273,6 +275,9 @@ public class MainActivity extends Activity {
                     if (cookies != null) {
                         req.addRequestHeader("Cookie", cookies);
                     }
+                    if (userAgent != null) {
+                        req.addRequestHeader("User-Agent", userAgent);
+                    }
                     String fname = URLUtil.guessFileName(url, contentDisposition, mimeType);
                     req.setTitle(fname);
                     req.setDescription("Downloading via LanX");
@@ -373,8 +378,9 @@ public class MainActivity extends Activity {
 
         new Thread(() -> {
             try {
-                MulticastSocket sock = new MulticastSocket(DISCOVERY_PORT);
+                MulticastSocket sock = new MulticastSocket(null);
                 sock.setReuseAddress(true);
+                sock.bind(new InetSocketAddress(DISCOVERY_PORT));
                 sock.joinGroup(InetAddress.getByName(MULTICAST_ADDR));
                 discoverySocket = sock;
                 byte[] buf = new byte[4096];
@@ -416,6 +422,7 @@ public class MainActivity extends Activity {
             String id = obj.optString("id", "");
             String name = obj.optString("name", "Device");
             int port = obj.optInt("port", 0);
+            int portalPort = obj.optInt("portal_port", 4444);
             String ts = obj.optString("ts", "");
             String nonce = obj.optString("nonce", "");
             String sig = obj.optString("sig", "");
@@ -441,6 +448,7 @@ public class MainActivity extends Activity {
                 p.name = name;
                 p.ip = senderIp;
                 p.port = port;
+                p.portalPort = (portalPort >= 1 && portalPort <= 65535) ? portalPort : 4444;
                 p.lastSeen = System.currentTimeMillis();
                 peers.put(id, p);
             }
@@ -469,7 +477,7 @@ public class MainActivity extends Activity {
                 row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
                 Button portalBtn = makeButton("Portal", "#1C2128");
-                portalBtn.setOnClickListener(v -> openUrl("http://" + p.ip + ":4444/", p.name + " Portal"));
+                portalBtn.setOnClickListener(v -> openUrl("http://" + p.ip + ":" + p.portalPort + "/", p.name + " Portal"));
                 LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 pLp.rightMargin = dp(6);

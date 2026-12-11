@@ -141,14 +141,24 @@ def safe_url(raw):
 
 # -- format selection -------------------------------------------------------- #
 
+def _validate_format(fmt):
+    """Normalize and validate an output container name against FORMATS."""
+    value = str(fmt or "").strip().lower()
+    if value not in FORMATS:
+        raise ValueError("Format must be one of: %s" % ", ".join(FORMATS))
+    return value
+
+
 def quality_options(fmt):
     """Return the selectable quality values for a container."""
+    fmt = _validate_format(fmt)
     values = AUDIO_QUALITIES if fmt == "mp3" else VIDEO_QUALITIES
     return [BEST_QUALITY] + [str(value) for value in values]
 
 
 def normalize_quality(fmt, quality):
     """Validate a user-supplied quality against a fixed allowlist."""
+    fmt = _validate_format(fmt)
     value = str(quality or BEST_QUALITY).strip().lower().replace("p", "")
     if value not in quality_options(fmt):
         raise ValueError("Unsupported quality for %s: %s" % (fmt.upper(), quality))
@@ -169,6 +179,7 @@ def _qualities_from_formats(formats):
 
 def _format_args(fmt, quality=BEST_QUALITY):
     """Return the yt-dlp argv fragment for the container and quality."""
+    fmt = _validate_format(fmt)
     quality = normalize_quality(fmt, quality)
     if fmt == "mp3":
         bitrate = "192K" if quality == BEST_QUALITY else quality.upper() + "K"
@@ -310,7 +321,8 @@ def _ensure_format(source, fmt, tmpdir, quality=BEST_QUALITY):
     for args in attempts:
         try:
             proc = subprocess.run(args, capture_output=True, text=True, timeout=900)
-            last_error = (proc.stderr or "").strip().splitlines()[-1][:200]
+            lines = (proc.stderr or "").strip().splitlines()
+            last_error = lines[-1][:200] if lines else ("ffmpeg exited with code %s" % proc.returncode)
         except Exception as exc:
             last_error = str(exc)[:200]
         if os.path.isfile(target) and os.path.getsize(target) > 0:
@@ -384,9 +396,7 @@ def _run(job, state, url, fmt, title, quality):
 
 def start(state, raw_url, fmt, name="", extractor="", quality=BEST_QUALITY):
     """Start a background download and return its public job dict."""
-    fmt = str(fmt or "").lower()
-    if fmt not in FORMATS:
-        raise ValueError("Format must be one of: %s" % ", ".join(FORMATS))
+    fmt = _validate_format(fmt)
     quality = normalize_quality(fmt, quality)
     url = safe_url(raw_url)
     cap = capabilities()
@@ -408,6 +418,13 @@ def start(state, raw_url, fmt, name="", extractor="", quality=BEST_QUALITY):
         "extractor": str(extractor or "")[:80], "_cancel": False, "_proc": None,
     }
     with _LOCK:
+        if len(_JOBS) >= 50:
+            finished = sorted(
+                (j for j in _JOBS.values() if j["status"] in DONE_STATES),
+                key=lambda j: j.get("finished") or j.get("started", 0),
+            )
+            for old in finished[: max(0, len(_JOBS) - 49)]:
+                _JOBS.pop(old["id"], None)
         _JOBS[job_id] = job
     threading.Thread(target=_run, args=(job, state, url, fmt, title, quality),
                      daemon=True, name="lanx-downloader-" + job_id).start()

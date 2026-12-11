@@ -1,16 +1,16 @@
 const $ = id => document.getElementById(id);
 
-let S = null, nameEdited = false, dirEdited = false, publicHostEdited = false, qrUrl = '';
+let S = null, nameEdited = false, dirEdited = false, qrUrl = '';
 let selectedUsers = {}, lastDlKey = '', lastChatKey = '', firstPoll = true;
 let cache = {}, pendingDlId = '', dirBrowserPath = '', dirBrowserCb = null;
 let dirParentPath = null, polling = false;
 let uploadJobs = [], nextUploadId = 1;
 let activeMode = localStorage.getItem('lanx-mode') === 'downloader' ? 'downloader' : 'p2p';
 let dlFormat = 'mp3', dlQuality = 'best', dlInfo = null;
-const DL_VIDEO_QUALITIES = [144,240,360,480,720,1080,1440,2160];
-const DL_AUDIO_QUALITIES = [64,128,192,320];
+const DL_VIDEO_QUALITIES = [144, 240, 360, 480, 720, 1080, 1440, 2160];
+const DL_AUDIO_QUALITIES = [64, 128, 192, 320];
 
-const ESC_MAP = {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
+const ESC_MAP = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'};
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ESC_MAP[c]);
 const safeVis = v => (v === 'public' || v === 'selected' || v === 'private') ? v : 'private';
 
@@ -23,18 +23,47 @@ const ICON = {
   close: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
   connect: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>',
   disconnect: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
+  folder: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+  file: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
+  video: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 8 16 12 10 16 10 8"/></svg>',
+  audio: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
+  image: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
+  archive: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>',
 };
 
 let activeFileTab = 'private';
 let activeQrTab = 'pair', qrCountdownTimer = null, qrExpiresAt = 0;
 let internalCopy = false;
 
+function fileIcon(name){
+  const ext = (String(name || '').split('.').pop() || '').toLowerCase();
+  if(['mp4', 'mkv', 'webm', 'mov', 'avi', 'm4v'].includes(ext)) return ['video', ICON.video];
+  if(['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'opus'].includes(ext)) return ['audio', ICON.audio];
+  if(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif'].includes(ext)) return ['image', ICON.image];
+  if(['zip', 'tar', 'gz', 'tgz', '7z', 'rar', 'xz', 'deb', 'whl', 'apk'].includes(ext)) return ['archive', ICON.archive];
+  return ['doc', ICON.file];
+}
+
+function fileBadge(name){
+  const [kind, svg] = fileIcon(name);
+  return '<span class="ficon ficon-' + kind + '">' + svg + '</span>';
+}
+
 function fmt(n){
   if(!n) return '0 B';
-  const u = ['B','KB','MB','GB','TB'];
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
   let i = 0, x = n;
   while(x >= 1024 && i < 4){ x /= 1024; i++; }
   return (i === 0 ? Math.round(x) : x.toFixed(1)) + ' ' + u[i];
+}
+
+function fmtTime(ts){
+  if(!ts) return '';
+  const d = new Date(ts * 1000);
+  if(Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
 }
 
 function toast(m, isOk){
@@ -107,16 +136,35 @@ function changed(key, val){
   return true;
 }
 
+function closeAllModals(){
+  stopQrTimer();
+  ['settingsmodal', 'qrmodal', 'dlmodal', 'dirmodal'].forEach(id => {
+    if($(id)) $(id).style.display = 'none';
+  });
+}
+
 function bindModalClose(modalId, closeId){
   $(closeId).onclick = () => { $(modalId).style.display = 'none'; };
   $(modalId).onclick = e => { if(e.target === $(modalId)) $(modalId).style.display = 'none'; };
 }
 
+function syncThemeIcon(){
+  const isLight = document.body.classList.contains('light');
+  $('theme').innerHTML = isLight ? ICON.moon : ICON.sun;
+  $('theme').title = isLight ? 'Switch to dark theme' : 'Switch to light theme';
+}
+
 if(localStorage.getItem('lanx-theme') === 'light') document.body.classList.add('light');
+syncThemeIcon();
 $('theme').onclick = () => {
   const on = document.body.classList.toggle('light');
   localStorage.setItem('lanx-theme', on ? 'light' : 'dark');
+  syncThemeIcon();
 };
+
+document.addEventListener('keydown', e => {
+  if(e.key === 'Escape') closeAllModals();
+});
 
 // Deep link: QR connect (phone), then clean the URL.
 const params = new URLSearchParams(location.search);
@@ -124,7 +172,7 @@ if(params.has('connect') && params.has('token')){
   const dev = params.get('connect'), tok = params.get('token'), nm = params.get('name') || 'Phone';
   history.replaceState({}, '', location.pathname);
   api('/api/qr-connect', {device: dev, token: tok, name: nm}).then(r => {
-    if(r.ok){ toast('Connected to ' + nm); }
+    if(r.ok){ toast('Connected to ' + nm, true); }
     else toast(r.error || 'Could not connect');
     poll();
   });
@@ -142,7 +190,7 @@ async function poll(){
     const chLast = S.chat[S.chat.length - 1];
     const chatKey = chLast ? chLast.from + '|' + chLast.time + '|' + chLast.text : '';
     if(!firstPoll){
-      if(dlKey && dlKey !== lastDlKey) toast('Download complete: ' + dl0.name);
+      if(dlKey && dlKey !== lastDlKey) toast('Download complete: ' + dl0.name, true);
       if(chatKey && chatKey !== lastChatKey && chLast && !chLast.mine)
         toast('Message from ' + chLast.from);
     }
@@ -167,6 +215,7 @@ function render(){
   $('net-pathbar').style.display = isHost ? '' : 'none';
   $('qrbtn').style.display = isHost ? '' : 'none';
   $('secwarn').style.display = (isHost && !S.settings.has_passcode) ? '' : 'none';
+
   if(isHost && S.me.portal_port){
     const pUrl = 'http://' + S.me.ip + ':' + S.me.portal_port;
     const chip = $('portalchip');
@@ -181,41 +230,12 @@ function render(){
     if(!nameEdited && $('myname').value !== S.settings.name) $('myname').value = S.settings.name;
     $('passstatus').textContent = S.settings.has_passcode ? 'Passcode active' : 'No passcode set (open LAN)';
     if(!dirEdited && $('dldir').value !== S.settings.downloads_dir) $('dldir').value = S.settings.downloads_dir;
-    if($('netmode') && $('netmode').value !== S.settings.network_mode) $('netmode').value = S.settings.network_mode || 'lan';
-    if($('wanprofile') && $('wanprofile').value !== (S.settings.wan_profile || 'private_p2p')) $('wanprofile').value = S.settings.wan_profile || 'private_p2p';
-    if($('publichost') && !publicHostEdited && $('publichost').value !== (S.settings.public_host || '')) $('publichost').value = S.settings.public_host || '';
     $('savepath').textContent = S.settings.downloads_dir;
     $('savepath').title = S.settings.downloads_dir;
-    const wanMode = (S.settings.network_mode || 'lan') === 'wan';
-    const pubUrl = (S.settings.wan_profile || 'private_p2p') === 'public_url';
-    if($('wanprofilefield')) $('wanprofilefield').style.display = wanMode ? '' : 'none';
-    if($('publichostfield')) $('publichostfield').style.display = (wanMode && pubUrl) ? '' : 'none';
-    if($('wanprofilehint')) $('wanprofilehint').textContent = pubUrl
-      ? 'Public URL: run behind Cloudflare Tunnel/reverse proxy (HTTPS). Set Public host and share /public/file links.'
-      : 'Private P2P: connect devices over Tailscale/VPN by reachable IP:port. Files transfer via LanX peer connection.';
   }
-  const mode = (S.me.network_mode || 'lan');
-  const isWan = mode === 'wan';
-  const wanProfile = (S.me.wan_profile || 'private_p2p');
-  const isPublicUrl = wanProfile === 'public_url';
-  const modeLabel = !isWan ? 'LAN / Direct P2P' : (isPublicUrl ? 'WAN / Public URL' : 'WAN / Private P2P');
-  $('meinfo').innerHTML = '<b>' + esc(S.me.name) + '</b> · ' + esc(S.me.ip) + ':' + esc(S.me.port) + ' · ' + esc(modeLabel);
-  $('netcount').textContent = S.network.length + ' connected';
-  if($('modechip')) $('modechip').textContent = modeLabel;
-  if($('modehint')) $('modehint').textContent = !isWan
-    ? 'LAN mode: UDP discovery auto-finds devices on the same Wi-Fi for direct P2P transfer.'
-    : (isPublicUrl
-      ? 'WAN Public URL: files stay local. Set Public host (Cloudflare Tunnel/HTTPS), then copy a public download link from a Public file.'
-      : 'WAN Private P2P: use Tailscale/VPN reachable IP. Add device address, then Connect for direct P2P transfer.');
-  if($('wanbox')) $('wanbox').style.display = isWan ? '' : 'none';
-  const peerAddr = $('peeraddr');
-  if(peerAddr) peerAddr.placeholder = isPublicUrl
-    ? 'Optional: add peer by address (VPN/Tailscale IP:port)'
-    : 'Add device address: 100.x.y.z:8321 or host:8321';
-  const wanTip = document.querySelector('#wanbox small');
-  if(wanTip) wanTip.innerHTML = isPublicUrl
-    ? 'Public URL: set <b>Public host/domain</b> in Settings (Cloudflare Tunnel to <code>127.0.0.1:8321</code> recommended). Make file <b>Public</b>, copy link, share it. Recipient downloads via HTTPS/link.'
-    : 'Private P2P: connect both devices via <b>Tailscale/VPN</b>, add peer IP:port, then Connect. File transfer stays P2P through LanX.';
+
+  $('meinfo').innerHTML = '<span class="pulse-dot"></span><b>' + esc(S.me.name) + '</b><span class="chip-sep">·</span>' + esc(S.me.ip) + ':' + esc(S.me.port);
+  $('netcount').textContent = S.network.length + ' online';
 
   if(isHost && changed('nearby', S.nearby)){
     $('nearby').innerHTML = S.nearby.length ? S.nearby.map(d => {
@@ -227,7 +247,7 @@ function render(){
       return '<div class="row"><span class="dot ' + (d.online ? '' : 'off') + '"></span>' +
         '<div class="info"><b>' + esc(d.name) + '</b><small>' + esc(d.ip) + ':' + esc(d.port) +
         (d.online ? '' : ' · offline') + '</small></div>' + button + '</div>';
-    }).join('') : '<div class="empty">No devices found yet</div>';
+    }).join('') : '<div class="empty">Scanning Wi-Fi for nearby devices…</div>';
   }
 
   if(isHost && changed('network', S.network)){
@@ -250,9 +270,10 @@ function render(){
     const renderMyRow = (f, allowCopyDl) => {
       const vis = safeVis(f.visibility);
       const sel = selectedUsers[f.id] || f.selected || [];
-      const wanMode = S && S.me && S.me.network_mode === 'wan';
-      return '<div style="padding:8px 0;border-bottom:1px solid var(--line)">' +
-        '<div class="row" style="border:0;padding:0;flex-wrap:wrap"><div class="info"><b>' + esc(f.name) + '</b>' +
+      return '<div class="file-item">' +
+        '<div class="row" style="border:0;padding:0;flex-wrap:wrap">' +
+        fileBadge(f.name) +
+        '<div class="info"><b>' + esc(f.name) + '</b>' +
         '<small>' + fmt(f.size) + ' · <span class="badge ' + vis + '">' + esc(vis) + '</span></small></div>' +
         '<div class="row-actions">' +
         '<select class="vis-select" data-vis-sel="' + esc(f.id) + '" title="Change visibility">' +
@@ -260,7 +281,7 @@ function render(){
         '<option value="public"' + (vis === 'public' ? ' selected' : '') + '>Public</option>' +
         '<option value="selected"' + (vis === 'selected' ? ' selected' : '') + '>Selected</option>' +
         '</select>' +
-        (allowCopyDl ? '<button class="tiny icon-btn" data-sharelink="' + esc(f.id) + '" title="' + (wanMode ? 'Copy public WAN download link' : 'Copy share link') + '" aria-label="Copy share link">' + ICON.copy + '</button>' +
+        (allowCopyDl ? '<button class="tiny icon-btn" data-sharelink="' + esc(f.id) + '" title="Copy share link" aria-label="Copy share link">' + ICON.copy + '</button>' +
           '<button class="tiny icon-btn" data-dlmy="' + esc(f.id) + '" title="Download" aria-label="Download">' + ICON.dl + '</button>' : '') +
         '<button class="tiny icon-btn danger-icon" data-delfile="' + esc(f.id) + '" title="Remove" aria-label="Remove">' + ICON.trash + '</button>' +
         '</div></div>' +
@@ -272,10 +293,10 @@ function render(){
 
     $('pubfiles').innerHTML = pubFiles.length
       ? pubFiles.map(f => renderMyRow(f, true)).join('')
-      : '<div class="empty">No public files</div>';
+      : '<div class="empty">No public files — switch a private file to Public or Selected</div>';
     $('privfiles').innerHTML = privFiles.length
       ? privFiles.map(f => renderMyRow(f, false)).join('')
-      : '<div class="empty">No private files</div>';
+      : '<div class="empty">No private files yet — drop files above to get started</div>';
   }
 
   $('netfilecount').textContent = String(S.network_files.length);
@@ -285,7 +306,9 @@ function render(){
       const d = f.download;
       const pct = d && d.size ? Math.min(100, Math.round(d.done / d.size * 100)) : 0;
       const err = d && d.status === 'failed' && d.error ? ' · <span style="color:var(--danger)">' + esc(d.error) + '</span>' : '';
-      return '<div class="row" style="flex-wrap:wrap"><div class="info"><b>' + esc(f.name) + '</b><small>' + fmt(f.size) +
+      return '<div class="row" style="flex-wrap:wrap">' +
+        fileBadge(f.name) +
+        '<div class="info"><b>' + esc(f.name) + '</b><small>' + fmt(f.size) +
         ' · from ' + esc(f.owner_name) + ' · <span class="badge ' + vis + '">' + esc(vis) + '</span>' + err + '</small>' +
         (d && d.status === 'downloading' ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : '') + '</div>' +
         '<div class="row-actions">' +
@@ -293,12 +316,14 @@ function render(){
         '<button class="icon-btn" data-dl="' + esc(f.id) + '" ' + (d && d.status === 'downloading' ? 'disabled' : '') + ' title="Download" aria-label="Download">' + ICON.dl + '</button>' +
         '<button class="tiny icon-btn danger-icon" data-hide="' + esc(f.id) + '" title="Remove" aria-label="Remove">' + ICON.trash + '</button>' +
         '</div></div>';
-    }).join('') : '<div class="empty">No received files yet</div>';
+    }).join('') : '<div class="empty">No files shared with you yet</div>';
   }
 
   if(isHost && changed('downloads', S.downloads)){
     $('downloads').innerHTML = S.downloads.length ? S.downloads.map(d =>
-      '<div class="row" style="flex-wrap:wrap"><div class="info"><b>' + esc(d.name) + '</b><small>' + fmt(d.size) +
+      '<div class="row" style="flex-wrap:wrap">' +
+      fileBadge(d.name) +
+      '<div class="info"><b>' + esc(d.name) + '</b><small>' + fmt(d.size) +
       ' · from ' + esc(d.from) + (d.path ? ' · ' + esc(d.path) : '') + '</small></div>' +
       '<div class="row-actions">' +
       (d.path ? '<button class="tiny icon-btn" data-copypath="' + esc(d.path) + '" title="Copy path" aria-label="Copy path">' + ICON.copy + '</button>' : '') +
@@ -311,13 +336,19 @@ function render(){
   if(changed('chat', S.chat)){
     const log = $('chatlog');
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 24;
-    log.innerHTML = S.chat.length ? S.chat.map(m =>
-      '<div class="msg ' + (m.mine ? 'mine' : '') + '"><span class="tag">' + esc(m.mine ? 'You' : (m.from || 'Peer')) + '</span><div>' + esc(m.text) + '</div></div>'
-    ).join('') : '<div class="empty">No messages yet</div>';
+    log.innerHTML = S.chat.length ? S.chat.map(m => {
+      const when = fmtTime(m.time);
+      return '<div class="msg ' + (m.mine ? 'mine' : '') + '"><span class="tag">' +
+        esc(m.mine ? 'You' : (m.from || 'Peer')) + (when ? ' · ' + esc(when) : '') +
+        '</span><div>' + esc(m.text) + '</div></div>';
+    }).join('') : '<div class="empty">No messages yet — say hello!</div>';
     if(atBottom) log.scrollTop = log.scrollHeight;
   }
-  if(isHost && $('dldirlabel') && S.settings.downloads_dir)
+
+  if(isHost && $('dldirlabel') && S.settings.downloads_dir){
     $('dldirlabel').textContent = S.settings.downloads_dir;
+    $('dldirlabel').title = S.settings.downloads_dir;
+  }
   renderDownloader();
 }
 
@@ -325,8 +356,8 @@ function render(){
 $('nearby').onclick = e => {
   const b = e.target.closest('button');
   if(!b) return;
-  if(b.dataset.connect) api('/connect', {id: b.dataset.connect}).then(r => toast(r.ok ? 'Request sent' : (r.error || 'Failed')));
-  else if(b.dataset.accept) api('/connection/accept', {id: b.dataset.accept}).then(r => { toast(r.ok ? 'Connected' : (r.error || 'Failed')); poll(); });
+  if(b.dataset.connect) api('/connect', {id: b.dataset.connect}).then(r => toast(r.ok ? 'Connection request sent' : (r.error || 'Failed'), r.ok));
+  else if(b.dataset.accept) api('/connection/accept', {id: b.dataset.accept}).then(r => { toast(r.ok ? 'Connected' : (r.error || 'Failed'), r.ok); poll(); });
   else if(b.dataset.reject) api('/connection/reject', {id: b.dataset.reject}).then(() => poll());
 };
 
@@ -334,25 +365,6 @@ $('network').onclick = e => {
   const b = e.target.closest('[data-disconnect]');
   if(b) api('/connection/remove', {id: b.dataset.disconnect}).then(() => { toast('Disconnected'); poll(); });
 };
-
-// Optional WAN "add device" controls: older UI versions ship without them.
-if($('addpeerbtn') && $('peeraddr')){
-  $('addpeerbtn').onclick = async () => {
-    const addr = $('peeraddr').value.trim();
-    if(!addr) return;
-    $('addpeerbtn').disabled = true;
-    const r = await api('/api/peer/add', {address: addr});
-    $('addpeerbtn').disabled = false;
-    if(r.ok){
-      $('peeraddr').value = '';
-      toast('Device found: ' + (r.peer && r.peer.name ? r.peer.name : addr) + '. Click Connect.');
-      poll();
-    }else{
-      toast(r.error || 'Could not add device');
-    }
-  };
-  $('peeraddr').addEventListener('keydown', e => { if(e.key === 'Enter') $('addpeerbtn').click(); });
-}
 
 function fileStreamUrl(fid){
   return location.origin + '/api/file/stream?id=' + encodeURIComponent(fid);
@@ -417,7 +429,7 @@ $('downloads').onclick = e => {
   const share = e.target.closest('[data-share]');
   if(share){
     api('/api/library/add', {name: share.dataset.share, path: share.dataset.path}).then(r => {
-      toast(r.ok ? 'Added to My files as private' : (r.error || 'Failed'));
+      toast(r.ok ? 'Added to Private files' : (r.error || 'Failed'), r.ok);
       poll();
     });
     return;
@@ -451,7 +463,7 @@ $('dlconfirm').onclick = async () => {
   const dir = $('dlfolder').value.trim();
   const name = $('dlfilename').value.trim();
   const r = await api('/api/download', {id: pendingDlId, dir, name});
-  if(r.ok){ $('dlmodal').style.display = 'none'; toast('Saving to ' + (r.dir || dir)); poll(); }
+  if(r.ok){ $('dlmodal').style.display = 'none'; toast('Saving to ' + (r.dir || dir), true); poll(); }
   else toast(r.error || 'Could not start download');
 };
 $('dlbrowser').onclick = () => {
@@ -476,7 +488,7 @@ async function loadDir(path){
   $('dirshortcuts').innerHTML = (r.shortcuts || []).map(s =>
     '<button class="tiny" data-sc="' + esc(s.path) + '">' + esc(s.label) + '</button>').join('');
   $('dirlist').innerHTML = (r.dirs && r.dirs.length) ? r.dirs.map(d =>
-    '<div class="diritem" data-dir="' + esc(d.path) + '"><span>📁</span><span>' + esc(d.name) + '</span></div>').join('')
+    '<div class="diritem" data-dir="' + esc(d.path) + '">' + ICON.folder + '<span>' + esc(d.name) + '</span></div>').join('')
     : '<div class="empty" style="padding:14px">No subfolders</div>';
 }
 
@@ -506,7 +518,7 @@ $('newdirbtn').onclick = async () => {
 
 function saveDefaultDir(path){
   return api('/api/settings', {downloads_dir: path}).then(r => {
-    if(r.ok){ dirEdited = false; toast('Download folder saved'); poll(); }
+    if(r.ok){ dirEdited = false; toast('Download folder saved', true); poll(); }
     else toast(r.error || 'Invalid folder');
   });
 }
@@ -515,41 +527,6 @@ $('pickdldir').onclick = () => openDirBrowser(S.settings.downloads_dir, saveDefa
 $('browsedldir').onclick = () => openDirBrowser($('dldir').value || S.settings.downloads_dir, p => { $('dldir').value = p; dirEdited = true; });
 $('dldir').addEventListener('input', () => { dirEdited = true; });
 $('savedldir').onclick = () => saveDefaultDir($('dldir').value);
-// Optional WAN settings controls: guarded so a missing element never aborts app.js.
-if($('savenetmode')) $('savenetmode').onclick = async () => {
-  const mode = $('netmode').value;
-  const r = await api('/api/settings', {network_mode: mode});
-  if(r.ok){ toast('Network mode saved: ' + (r.network_mode || mode).toUpperCase() + ' (restart recommended)'); poll(); }
-  else toast(r.error || 'Could not save mode');
-};
-if($('savewanprofile')) $('savewanprofile').onclick = async () => {
-  const wan_profile = $('wanprofile').value;
-  const r = await api('/api/settings', {wan_profile});
-  if(r.ok){ toast('WAN profile saved: ' + (r.wan_profile || wan_profile)); poll(); }
-  else toast(r.error || 'Could not save WAN profile');
-};
-if($('savepublichost')) $('savepublichost').onclick = async () => {
-  const host = $('publichost').value.trim();
-  const r = await api('/api/settings', {public_host: host});
-  if(r.ok){ publicHostEdited = false; $('publichost').value = r.public_host || ''; toast('Public host saved'); poll(); }
-  else toast(r.error || 'Could not save public host');
-};
-if($('publichost')) $('publichost').addEventListener('input', () => { publicHostEdited = true; });
-if($('netmode')) $('netmode').addEventListener('change', () => {
-  const wanMode = $('netmode').value === 'wan';
-  if($('wanprofilefield')) $('wanprofilefield').style.display = wanMode ? '' : 'none';
-  const pubUrl = $('wanprofile') && $('wanprofile').value === 'public_url';
-  if($('publichostfield')) $('publichostfield').style.display = (wanMode && pubUrl) ? '' : 'none';
-});
-if($('wanprofile')) $('wanprofile').addEventListener('change', () => {
-  if(!$('netmode')) return;
-  const wanMode = $('netmode').value === 'wan';
-  const pubUrl = $('wanprofile').value === 'public_url';
-  if($('publichostfield')) $('publichostfield').style.display = (wanMode && pubUrl) ? '' : 'none';
-  if($('wanprofilehint')) $('wanprofilehint').textContent = pubUrl
-    ? 'Public URL: run behind Cloudflare Tunnel/reverse proxy (HTTPS). Set Public host and share /public/file links.'
-    : 'Private P2P: connect devices over Tailscale/VPN by reachable IP:port. Files transfer via LanX peer connection.';
-});
 
 function renderUploads(){
   const box = $('uploads');
@@ -806,12 +783,12 @@ document.addEventListener('copy', () => {
 });
 
 $('myname').addEventListener('input', () => { nameEdited = true; });
-$('savename').onclick = async () => { nameEdited = false; await api('/api/settings', {name: $('myname').value.trim()}); toast('Name saved'); poll(); };
+$('savename').onclick = async () => { nameEdited = false; await api('/api/settings', {name: $('myname').value.trim()}); toast('Name saved', true); poll(); };
 $('savepass').onclick = async () => {
   const p = $('passcode').value;
   $('passcode').value = '';
   await api('/api/settings', {passcode: p});
-  toast(p ? 'Passcode updated' : 'Passcode cleared');
+  toast(p ? 'Passcode updated' : 'Passcode cleared', true);
   poll();
 };
 $('chatsend').onclick = async () => {
@@ -952,7 +929,7 @@ function renderQualities(){
   if(!options.includes(dlQuality)) dlQuality = 'best';
   box.innerHTML = options.map(q => {
     const usable = q === 'best' || isAudio || !available || available.includes(Number(q));
-    const text = q === 'best' ? (isAudio ? 'Best' : 'Best') : label(q);
+    const text = q === 'best' ? 'Best' : label(q);
     const title = !usable ? 'Not offered by this link' : (q === 'best' ? 'Highest available' : label(q));
     return '<button class="seg-tab' + (q === dlQuality ? ' active' : '') + '" data-q="' + q + '"' +
       (usable ? '' : ' disabled') + ' title="' + title + '">' + esc(text) + '</button>';
@@ -973,10 +950,18 @@ function renderDlInfo(){
   if(!dlInfo){ box.style.display = 'none'; box.innerHTML = ''; return; }
   const secs = Number(dlInfo.duration) || 0;
   const dur = secs ? Math.floor(secs / 60) + ':' + String(Math.floor(secs % 60)).padStart(2, '0') : '';
+  const quals = Array.isArray(dlInfo.qualities) && dlInfo.qualities.length
+    ? dlInfo.qualities.map(q => q + 'p').join(' · ')
+    : '';
   box.style.display = '';
-  box.innerHTML = '<b>' + esc(dlInfo.title || 'Untitled') + '</b> ' +
-    '<span>' + esc(dlInfo.extractor || 'link') + (dur ? ' · ' + dur : '') + '</span>' +
-    (dlInfo.formats && dlInfo.formats.length ? '<div style="margin-top:4px">Formats: ' +
+  box.innerHTML =
+    '<div class="dl-info-head"><b>' + esc(dlInfo.title || 'Untitled') + '</b>' +
+    '<div class="dl-info-meta">' +
+    '<span class="badge public">' + esc(dlInfo.extractor || 'link') + '</span>' +
+    (dur ? '<span class="chip">' + esc(dur) + '</span>' : '') +
+    (quals ? '<span class="chip">' + esc(quals) + '</span>' : '') +
+    '</div></div>' +
+    (dlInfo.formats && dlInfo.formats.length ? '<div class="dl-info-formats">Formats: ' +
       esc(dlInfo.formats.slice(0, 6).join(', ')) + '</div>' : '');
 }
 
@@ -985,7 +970,10 @@ function renderDownloader(){
   const cap = S.downloader.capabilities || {};
   const jobs = S.downloader.jobs || [];
   const badge = $('dlcapbadge');
-  if(badge) badge.textContent = cap.ready ? 'tools ready' : 'setup needed';
+  if(badge){
+    badge.textContent = cap.ready ? 'tools ready' : 'setup needed';
+    badge.className = 'badge ' + (cap.ready ? 'public' : 'selected');
+  }
   const capBox = $('dlcap');
   if(capBox){
     capBox.className = 'dl-cap' + (cap.ready ? ' ok' : '');
@@ -996,7 +984,7 @@ function renderDownloader(){
   if(!changed('dljobs', jobs)) return;
   const box = $('dljobs');
   if(!jobs.length){
-    box.innerHTML = '<div class="empty">No downloads yet</div>';
+    box.innerHTML = '<div class="empty">No link downloads yet — paste a link above to start</div>';
     return;
   }
   box.innerHTML = jobs.map(j => {
@@ -1009,15 +997,17 @@ function renderDownloader(){
     const meta = [String(j.format || '').toUpperCase(), qLabel, j.size ? fmt(j.size) : '',
                   j.speed, j.eta].filter(Boolean).join(' · ');
     const action = active
-      ? '<button class="tiny icon-btn" data-dlcancel="' + esc(j.id) + '" title="Cancel">' + ICON.close + '</button>'
+      ? '<button class="tiny icon-btn danger-icon" data-dlcancel="' + esc(j.id) + '" title="Cancel">' + ICON.close + '</button>'
       : (j.path ? '<button class="tiny icon-btn" data-dlcpath="' + esc(j.path) + '" title="Copy saved path">' + ICON.copy + '</button>' : '');
-    return '<div class="dl-job"><div class="dl-job-head"><div class="info">' +
-      '<b>' + esc(j.title || j.name || j.id) + '</b><small>' + esc(meta) +
+    const barCls = j.status === 'done' ? ' done' : ((j.status === 'failed' || j.status === 'cancelled') ? ' err' : '');
+    return '<div class="dl-job"><div class="dl-job-head">' +
+      fileBadge(j.name || (j.title + '.' + j.format)) +
+      '<div class="info"><b>' + esc(j.title || j.name || j.id) + '</b><small>' + esc(meta) +
       (j.error ? ' · ' + esc(j.error) : '') + '</small></div>' +
       '<span class="state ' + esc(j.status) + '">' + esc(j.status) + ' ' + pctStr + '</span>' +
       action + '</div>' +
-      (active ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : '') +
-      (j.path ? '<small style="color:var(--muted);word-break:break-all">' + esc(j.path) + '</small>' : '') +
+      (active ? '<div class="bar' + barCls + '"><i style="width:' + pct + '%"></i></div>' : '') +
+      (j.path ? '<small class="dl-job-path">' + esc(j.path) + '</small>' : '') +
       '</div>';
   }).join('');
 }
@@ -1091,7 +1081,7 @@ $('dlprobe').onclick = probeLink;
 $('dlstart').onclick = startLinkDownload;
 $('dlclear').onclick = async () => {
   const r = await api('/api/downloader/clear', {});
-  if(r.ok){ toast('Finished downloads cleared'); poll(); }
+  if(r.ok){ toast('Finished downloads cleared', true); poll(); }
 };
 $('dljobs').onclick = e => {
   const cancel = e.target.closest('[data-dlcancel]');

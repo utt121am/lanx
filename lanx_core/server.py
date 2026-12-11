@@ -3,6 +3,7 @@
 import hmac
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -79,7 +80,6 @@ class LanXHandler(BaseHTTPRequestHandler):
 
     def _session(self):
         cookie = self.headers.get("Cookie", "")
-        import re
         match = re.search(r"(?:^|;)\s*lanx_sess=([a-zA-Z0-9]+\.[a-f0-9]+)", cookie)
         if match:
             uid, role = self.state.verify_session(match.group(1))
@@ -130,7 +130,8 @@ class LanXHandler(BaseHTTPRequestHandler):
             for key, value in (extra_headers or {}).items():
                 self.send_header(key, value)
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != "HEAD":
+                self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             self.close_connection = True
 
@@ -139,6 +140,7 @@ class LanXHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Length", str(size))
         self.send_header("Content-Disposition", 'attachment; filename="%s"' % filename)
+        self.send_header("Accept-Ranges", "none")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -206,7 +208,10 @@ class LanXHandler(BaseHTTPRequestHandler):
             return None
         return sender
 
-    # -- GET dispatch & handlers -------------------------------------------- #
+    # -- GET / HEAD dispatch & handlers ------------------------------------- #
+
+    def do_HEAD(self):
+        self.do_GET()
 
     def do_GET(self):
         if not self._valid_host_header():
@@ -328,6 +333,8 @@ class LanXHandler(BaseHTTPRequestHandler):
                 self._respond(404, {"error": "file missing"})
                 return
             self._send_download_headers(os.path.getsize(src_path), filename)
+            if self.command == "HEAD":
+                return
             try:
                 with open(src_path, "rb") as handle:
                     for block in iter(lambda: handle.read(CHUNK_SIZE), b""):
@@ -354,6 +361,8 @@ class LanXHandler(BaseHTTPRequestHandler):
             return
         total = int(plan["total"])
         self._send_download_headers(plan.get("size", size), filename)
+        if self.command == "HEAD":
+            return
         try:
             for index in range(total):
                 chunk_status, body = fetch_bytes(
@@ -362,6 +371,7 @@ class LanXHandler(BaseHTTPRequestHandler):
                     timeout=20, auth_key=pair_key, sender_id=state.device_id,
                 )
                 if chunk_status != 200:
+                    self.close_connection = True
                     break
                 self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
@@ -390,6 +400,8 @@ class LanXHandler(BaseHTTPRequestHandler):
             return
         filename = safe_filename(rec.get("name", "file"))
         self._send_download_headers(os.path.getsize(src_path), filename)
+        if self.command == "HEAD":
+            return
         try:
             with open(src_path, "rb") as handle:
                 for block in iter(lambda: handle.read(CHUNK_SIZE), b""):

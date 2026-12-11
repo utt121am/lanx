@@ -6,6 +6,7 @@ import io
 import os
 import pkgutil
 import tarfile
+import threading
 import zipfile
 
 from .assets import UI_DIR
@@ -90,6 +91,16 @@ def _pyproject_bytes():
         with open(path, "rb") as handle:
             return handle.read()
     return _PYPROJECT_FALLBACK
+
+
+def _release_apk_entry():
+    """Return [('releases/lanx-android.apk', bytes, 0o644)] when the APK exists."""
+    for root in (REPO_ROOT, os.getcwd()):
+        apk_path = os.path.join(root, "releases", "lanx-android.apk")
+        if os.path.isfile(apk_path) and not os.path.islink(apk_path):
+            with open(apk_path, "rb") as handle:
+                return [("releases/lanx-android.apk", handle.read(), 0o644)]
+    return []
 
 
 def _zip_bytes(entries):
@@ -227,7 +238,7 @@ def build_deb():
     ).encode("utf-8")
 
     data_entries = [("usr/lib/lanx/lanx.py", _LANX_PY_ENTRY, 0o755)]
-    for arcname, data, mode in core_files:
+    for arcname, data, mode in core_files + _release_apk_entry():
         data_entries.append((f"usr/lib/lanx/{arcname}", data, mode))
     data_entries.append(("usr/bin/lanx", bin_launcher, 0o755))
     data_entries.append(("usr/share/applications/lanx.desktop", desktop_entry, 0o644))
@@ -394,36 +405,53 @@ class PortalPackager:
     """Builds, caches, and serves OS-specific LanX installers & executables."""
 
     def __init__(self):
-        self._cache = {}
-        self._cache_origin = None
+        self._caches = {}
+        self._lock = threading.Lock()
 
     def _scan_native_files(self):
         found = {}
-        for folder_name in ("releases", "dist"):
-            folder = os.path.join(REPO_ROOT, folder_name)
-            if not os.path.isdir(folder) or os.path.islink(folder):
-                continue
-            for fname in sorted(os.listdir(folder)):
-                if fname.startswith("."):
+        roots = []
+        for candidate in (REPO_ROOT, os.getcwd()):
+            norm = os.path.abspath(candidate)
+            if norm not in roots:
+                roots.append(norm)
+        for root in roots:
+            for folder_name in ("releases", "dist"):
+                folder = os.path.join(root, folder_name)
+                if not os.path.isdir(folder) or os.path.islink(folder):
                     continue
-                fpath = os.path.join(folder, fname)
-                if not is_path_within(folder, fpath) or not os.path.isfile(fpath):
-                    continue
-                ext = os.path.splitext(fname)[1].lower()
-                if ext in NATIVE_EXT_MAP:
-                    os_id, desc = NATIVE_EXT_MAP[ext]
-                    found[fname] = (fpath, os_id, desc, os.path.getsize(fpath))
-                elif fname == "lanx" and os.access(fpath, os.X_OK):
-                    found[fname] = (fpath, "linux", "Linux Native Executable (standalone)", os.path.getsize(fpath))
+                for fname in sorted(os.listdir(folder)):
+                    if fname.startswith(".") or fname in found:
+                        continue
+                    fpath = os.path.join(folder, fname)
+                    if not is_path_within(folder, fpath) or not os.path.isfile(fpath):
+                        continue
+                    ext = os.path.splitext(fname)[1].lower()
+                    if ext in NATIVE_EXT_MAP:
+                        os_id, desc = NATIVE_EXT_MAP[ext]
+                        found[fname] = (fpath, os_id, desc, os.path.getsize(fpath))
+                    elif fname == "lanx" and os.access(fpath, os.X_OK):
+                        found[fname] = (fpath, "linux", "Linux Native Executable (standalone)", os.path.getsize(fpath))
         return found
 
     def _build_generated(self, portal_origin):
-        if self._cache_origin == portal_origin and self._cache:
-            return self._cache
+        with self._lock:
+            cached = self._caches.get(portal_origin)
+            if cached:
+                return cached
+            built = self._build_generated_unlocked(portal_origin)
+            if len(self._caches) >= 8:
+                oldest = next(iter(self._caches))
+                self._caches.pop(oldest, None)
+            self._caches[portal_origin] = built
+            return built
+
+    def _build_generated_unlocked(self, portal_origin):
 
         core = _collect_core_files()
         pyproject = _pyproject_bytes()
         base_entries = [("lanx.py", _LANX_PY_ENTRY, 0o755), ("pyproject.toml", pyproject, 0o644)] + core
+        bundle_entries = base_entries + _release_apk_entry()
 
         win_ps1 = _win_ps1(portal_origin)
         linux_sh = _linux_install_sh(portal_origin)
@@ -443,7 +471,7 @@ class PortalPackager:
                 "chmod +x lanx.pyz && ./lanx.pyz",
             ),
             "lanx-linux.tar.gz": (
-                _tar_gz_bytes(base_entries + [
+                _tar_gz_bytes(bundle_entries + [
                     ("lanx.sh", b"#!/usr/bin/env bash\nexec python3 \"$(dirname \"$0\")/lanx.py\" \"$@\"\n", 0o755),
                 ]),
                 "application/gzip",
@@ -456,7 +484,7 @@ class PortalPackager:
                 f"curl -fsSL {portal_origin}/download/install-lanx.sh | bash",
             ),
             "lanx-windows.zip": (
-                _zip_bytes(base_entries + [
+                _zip_bytes(bundle_entries + [
                     ("Run-LanX.bat", _win_bat(), 0o755),
                     ("Install-LanX.ps1", win_ps1, 0o644),
                 ]),
@@ -470,7 +498,7 @@ class PortalPackager:
                 f"irm {portal_origin}/download/install-lanx.ps1 | iex",
             ),
             "lanx-macos.zip": (
-                _zip_bytes(base_entries + [("LanX.command", _mac_command(), 0o755)]),
+                _zip_bytes(bundle_entries + [("LanX.command", _mac_command(), 0o755)]),
                 "application/zip",
                 "macos", "macOS Portable (.zip + LanX.command)",
                 "Unzip and double-click LanX.command (or run python3 lanx.py)",
@@ -502,7 +530,7 @@ class PortalPackager:
             ),
         }
 
-        self._cache = {
+        return {
             fname: {
                 "filename": fname,
                 "data": data,
@@ -516,8 +544,6 @@ class PortalPackager:
             }
             for fname, (data, ctype, os_id, title, note) in artifacts.items()
         }
-        self._cache_origin = portal_origin
-        return self._cache
 
     def list_packages(self, portal_origin):
         generated = self._build_generated(portal_origin)
