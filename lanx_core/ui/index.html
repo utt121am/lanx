@@ -50,13 +50,63 @@
 </header>
 
 <main class="split" id="mode-p2p">
-  <!-- Left Column: Files (Upload + Private / Public / Received tabs) -->
+  <!-- Left Column: Uploaded files only -->
   <div class="col">
     <section class="panel" id="panel-library">
       <div class="panel-head">
         <div>
-          <h2>Files <span class="count" id="mycount"></span></h2>
-          <p class="hint">Uploads start in Private. Switch visibility to share on your LAN.</p>
+          <h2>Uploaded files <span class="count" id="mycount"></span></h2>
+          <p class="hint">Your uploaded files. Private by default — switch visibility to share on your LAN.</p>
+        </div>
+      </div>
+
+      <div class="seg-tabs" id="filetabs">
+        <button class="seg-tab active" data-ftab="private">Private <span class="tab-badge" id="privcount">0</span></button>
+        <button class="seg-tab" data-ftab="public">Public <span class="tab-badge" id="pubcount">0</span></button>
+        <button class="seg-tab" data-ftab="received">Received <span class="tab-badge" id="netfilecount">0</span></button>
+      </div>
+
+      <div class="bulkbar" id="bulkbar">
+        <label class="bulk-check"><input type="checkbox" id="selectall"> <span id="selectalllabel">Select all</span></label>
+        <span class="bulk-count" id="bulkcount">0 selected</span>
+        <div class="bulk-actions">
+          <button class="tiny ghost" id="bulkpublic" title="Make selected public">Make public</button>
+          <button class="tiny ghost" id="bulkprivate" title="Make selected private">Make private</button>
+          <button class="tiny ghost" id="bulkdl" title="Download selected">Download</button>
+          <button class="tiny ghost danger-icon" id="bulkdelete" title="Delete/remove selected">Delete</button>
+        </div>
+      </div>
+
+      <div id="myfiles">
+        <div id="tab-private">
+          <div id="privfiles"><div class="empty">No private files</div></div>
+        </div>
+        <div id="tab-public" style="display:none">
+          <div id="pubfiles"><div class="empty">No public files</div></div>
+        </div>
+      </div>
+
+      <div id="tab-received" style="display:none">
+        <div class="pathbar" id="net-pathbar">
+          <span style="color:var(--muted)">Save to:</span>
+          <code id="savepath">…</code>
+          <button class="tiny icon-btn" id="pickdldir" title="Change save folder" aria-label="Change save folder">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          </button>
+          <span class="hint" style="margin:0 0 0 auto">Use Download for bulk: individually or ZIP</span>
+        </div>
+        <div id="netfiles"><div class="empty">No received files yet</div></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Right Column: Upload + Devices, Chat, Saved Downloads -->
+  <div class="col">
+    <section class="panel" id="panel-upload">
+      <div class="panel-head">
+        <div>
+          <h2>Upload files</h2>
+          <p class="hint">Upload files or folders to your private library, then share when ready.</p>
         </div>
       </div>
 
@@ -96,37 +146,8 @@
       </label>
 
       <div id="uploads" class="uploads" style="display:none"></div>
-
-      <div class="seg-tabs" id="filetabs">
-        <button class="seg-tab active" data-ftab="private">Private <span class="tab-badge" id="privcount">0</span></button>
-        <button class="seg-tab" data-ftab="public">Public <span class="tab-badge" id="pubcount">0</span></button>
-        <button class="seg-tab" data-ftab="received">Received <span class="tab-badge" id="netfilecount">0</span></button>
-      </div>
-
-      <div id="myfiles">
-        <div id="tab-private">
-          <div id="privfiles"><div class="empty">No private files</div></div>
-        </div>
-        <div id="tab-public" style="display:none">
-          <div id="pubfiles"><div class="empty">No public files</div></div>
-        </div>
-      </div>
-
-      <div id="tab-received" style="display:none">
-        <div class="pathbar" id="net-pathbar">
-          <span style="color:var(--muted)">Save to:</span>
-          <code id="savepath">…</code>
-          <button class="tiny icon-btn" id="pickdldir" title="Change save folder" aria-label="Change save folder">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-          </button>
-        </div>
-        <div id="netfiles"><div class="empty">No received files yet</div></div>
-      </div>
     </section>
-  </div>
 
-  <!-- Right Column: Devices, Chat, Saved Downloads -->
-  <div class="col">
     <section class="panel" id="panel-connections">
       <div class="panel-head">
         <div>
@@ -328,6 +349,26 @@
       <button class="ghost" id="dlbrowser">Download in browser</button>
       <button class="ghost" id="dlcancel">Cancel</button>
     </div>
+  </div>
+</div>
+
+<!-- File Preview Modal -->
+<div class="modal" id="previewmodal">
+  <div class="box left preview-box">
+    <div class="modal-head">
+      <div>
+        <h2 id="previewtitle">Preview</h2>
+        <p class="hint" id="previewmeta" style="margin:4px 0 0"></p>
+      </div>
+      <div class="row-actions">
+        <a class="tiny ghost icon-btn preview-open-link" id="previewopen" href="#" target="_blank" rel="noopener" title="Open raw file">Open</a>
+        <button class="tiny icon-btn" id="previewdownload" title="Download this file">Download</button>
+        <button class="tiny icon-btn" id="previewclose" title="Close" aria-label="Close preview">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="previewbody" class="preview-body"></div>
   </div>
 </div>
 

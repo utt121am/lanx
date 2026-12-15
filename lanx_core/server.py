@@ -8,9 +8,11 @@ import secrets
 import shutil
 import socket
 import sys
+import tempfile
 import threading
 import time
 import uuid
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
@@ -135,11 +137,12 @@ class LanXHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             self.close_connection = True
 
-    def _send_download_headers(self, size, filename):
+    def _send_download_headers(self, size, filename, content_type="application/octet-stream", disposition="attachment"):
+        safe = filename.replace('"', "").replace("\n", "").replace("\r", "")
         self.send_response(200)
-        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(size))
-        self.send_header("Content-Disposition", 'attachment; filename="%s"' % filename)
+        self.send_header("Content-Disposition", '%s; filename="%s"' % (disposition, safe))
         self.send_header("Accept-Ranges", "none")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
@@ -451,6 +454,95 @@ class LanXHandler(BaseHTTPRequestHandler):
             self._respond(500, {"error": str(exc)})
             return
         self._respond(200, body, "application/octet-stream")
+    def _get_files_archive(self, parsed):
+        uid, _ = self._session()
+        query = parse_qs(parsed.query)
+        ids = [x for x in str(query.get("ids", [""])[0]).split(",") if valid_id(x)]
+        if not ids:
+            self._respond(400, {"error": "no files selected"})
+            return
+        ids = list(dict.fromkeys(ids))[:500]
+        archive_name = safe_filename(str(query.get("name", ["LanX-files.zip"])[0]) or "LanX-files.zip")
+        if not archive_name.lower().endswith(".zip"):
+            archive_name += ".zip"
+        temp_path = os.path.join(tempfile.gettempdir(), "lanx-zip-" + uuid.uuid4().hex[:12] + ".zip")
+        added = 0
+        try:
+            with zipfile.ZipFile(temp_path, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
+                for fid in ids:
+                    with self.state.lock:
+                        rec = dict(self.state.catalog.get(fid, {}))
+                        allowed = bool(rec) and self.state.visible(rec, uid)
+                        local = dict(self.state.files.get(fid, {})) if rec.get("host") == self.state.device_id else None
+                        peer = dict(self.state.known.get(rec.get("host", ""), {})) if rec.get("host") != self.state.device_id else None
+                        pair_key = self.state.pair_key_bytes(rec.get("host", "")) if rec.get("host") != self.state.device_id else None
+                        my_id = self.state.device_id
+                    if not allowed:
+                        continue
+                    name = safe_filename(rec.get("name", "file"))
+                    # Text notes may be stored without extension; give them .txt in ZIP downloads.
+                    base = os.path.basename(name)
+                    if "." not in base and (len(base) <= 80):
+                        name = name + ".txt"
+                    # avoid duplicate names inside zip
+                    arcname = name
+                    existing = zf.namelist()
+                    if arcname in existing:
+                        base, ext = os.path.splitext(name)
+                        n = 2
+                        while arcname in existing:
+                            arcname = "%s_%d%s" % (base, n, ext)
+                            n += 1
+                    try:
+                        if rec.get("host") == self.state.device_id:
+                            src = local.get("path", "") if local else ""
+                            if src and os.path.isfile(src):
+                                zf.write(src, arcname)
+                                added += 1
+                        else:
+                            if not peer or not pair_key:
+                                continue
+                            status, plan = fetch_json(peer["ip"], peer["port"], "/api/file-manifest", {
+                                "file_id": fid, "from": my_id, "user_id": uid,
+                            }, auth_key=pair_key, sender_id=my_id)
+                            if status != 200:
+                                continue
+                            total = int(plan.get("total", 0))
+                            with zf.open(arcname, "w") as out:
+                                for index in range(total):
+                                    chunk_status, body = fetch_bytes(
+                                        peer["ip"], peer["port"], "/api/file-chunk",
+                                        {"file_id": fid, "index": index, "from": my_id, "user_id": uid},
+                                        timeout=30, auth_key=pair_key, sender_id=my_id,
+                                    )
+                                    if chunk_status != 200:
+                                        raise RuntimeError("chunk fetch failed")
+                                    out.write(body)
+                            added += 1
+                    except Exception:
+                        # skip failed file but keep archive usable
+                        continue
+            if added == 0:
+                self._respond(404, {"error": "no downloadable files found"})
+                return
+            size = os.path.getsize(temp_path)
+            self._send_download_headers(size, archive_name, "application/zip", "attachment")
+            if self.command == "HEAD":
+                return
+            with open(temp_path, "rb") as handle:
+                for block in iter(lambda: handle.read(CHUNK_SIZE), b""):
+                    try:
+                        self.wfile.write(block)
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                        self.close_connection = True
+                        break
+        finally:
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+
+
 
     # -- POST dispatch & handlers ------------------------------------------- #
 
@@ -1335,6 +1427,7 @@ _GET_ROUTES = {
     "/favicon.ico": LanXHandler._get_favicon,
     "/api/fs/list": LanXHandler._get_fs_list,
     "/api/file/stream": LanXHandler._get_file_stream,
+    "/api/files/archive": LanXHandler._get_files_archive,
     "/public/file": LanXHandler._get_public_file,
     "/api/file-manifest": LanXHandler._get_peer_file,
     "/api/file-chunk": LanXHandler._get_peer_file,

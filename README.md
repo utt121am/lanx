@@ -10,10 +10,12 @@ Run LanX on your computers, connect devices over the LAN (or pair a phone by sca
 
 - **Zero external dependencies** — built entirely with the Python 3 standard library (`lanx.py`, `lanx_core/`).
 - **Dedicated OS Download Portal (Port `4444`)** — open `http://<lan-ip>:4444` from any device on the network to auto-detect its OS and download ready-to-use installers/bundles for **Windows**, **Linux** (`.deb`, `lanx.pyz` executable, `.tar.gz`, `.sh`), **macOS** (`.zip`, `.sh`), **Android** (`lanx-android.apk` + Termux), and **Python** (`.whl`, `.pyz`, `.zip`) without exposing your private host UI.
-- **Public, Private & Received File Sections** — uploaded files start in **Private** (**Remove** only); switch files to **Public** or **Selected** to unlock **Copy**, **Download**, and **Remove** alongside **Received** network files, with live upload progress and speed indicators.
+- **Public, Private & Received File Sections** — uploaded files start in **Private**; switch files to **Public** or **Selected** to share. Includes multi-select with **Select all / Unselect all**, bulk **Make public / Make private / Delete / Remove**, and bulk download options.
+- **Better file previews** — photo/video thumbnails in lists, click-to-preview modal for images/videos/audio/text, and clearer video/audio/text icons with filename hover tooltip.
+- **Text notes that feel like text** — pasted/attached text is saved as a text item (not a `.txt` filename in the UI), copy copies the actual text content, and downloads export as `.txt` (ZIP export also normalizes text notes to `.txt`).
 - **Automatic LAN discovery** — devices on the same network discover each other automatically via UDP broadcast and multicast (`239.255.42.99:45231`).
 - **Connected mesh & visibility control** — upload files into **My library** as `private`, `public`, or shared with `selected` users.
-- **Custom download path & folder browser** — choose a custom destination folder and filename before saving any file, browse/create folders directly from the web UI, set a default download folder in **Settings**, or stream directly in the browser (ideal for phones).
+- **Custom download path & folder browser** — choose a custom destination folder and filename before saving any file, browse/create folders directly from the web UI, set a default download folder in **Settings**, or stream directly in the browser (ideal for phones). Bulk downloads support **individual downloads (default)** or **Download as ZIP folder**.
 - **Parallel chunked transfers & SHA-256 verification** — files larger than 1 MB are transferred in up to 6 parallel 256 KB chunks and checksum-verified with SHA-256 before being finalized.
 - **Built-in QR code phone pairing** — generate an SVG QR code (Versions 1–15, ECC Level L) so phones on the same Wi-Fi can join from their browser with one scan.
 - **Network chat** — real-time messaging across connected peers.
@@ -83,15 +85,17 @@ Share the **OS Download Portal** URL (`http://<lan-ip>:4444`) with other compute
 - **Phone on same network**: Click **QR connect** and scan the QR code (or open the shown Network URL).
 
 ### 2. Share files
-1. Drag and drop files onto **My files** (or click **Choose files** / **Choose folder**); live upload progress, speed, and cancel controls appear while uploading.
-2. File tabs are ordered **Private → Public → Received** (Private opens first).
-3. Uploaded files start in **Private** (**Remove** only). Switch to **Public/Selected** to enable **Copy link / Download / Remove**.
-4. Files shared by other devices appear under **Received**. Chat shows your messages on the right and others on the left.
+1. Drag and drop files onto **Upload files** (or click **Choose files** / **Choose folder**); live upload progress, speed, and cancel controls appear while uploading.
+2. Use **Add text** / paste to save a text note as a text item (copy copies the text content; download exports as `.txt`).
+3. File tabs are ordered **Private → Public → Received** (Private opens first). Uploaded files start in **Private**.
+4. Select files with checkboxes (or **Select all**) to bulk **Make public / Make private / Download / Delete or Remove**.
+5. Files shared by other devices appear under **Received**. Chat shows your messages on the right and others on the left.
 
 ### 3. Download to a chosen path
-1. Click **Download** on any received/public file.
-2. In the **Save file** dialog choose folder/name, then **Save to path** or **Download in browser**.
-3. Set default download folder in **Settings**.
+1. Click **Download** on any file (or select multiple files and use **Download** in the bulk bar).
+2. In the **Save file** dialog choose folder/name.
+3. For multiple files: use **Download individually (default)**, **Download as ZIP folder**, or (host) **Save individually to path**.
+4. For a single file: use **Save to path** or **Download in browser**. Set default download folder in **Settings**.
 
 ### 4. WAN Public URL (no LanX install needed for recipient)
 1. Run:

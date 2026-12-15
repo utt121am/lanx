@@ -20,6 +20,17 @@ LanX is a zero-dependency, peer-to-peer LAN file-sharing and chat application bu
 
 ---
 
+## Recent Changes (UI)
+
+- Moved **Upload files** panel to the right column; left column is focused on **Uploaded files** (Private/Public/Received).
+- Added multi-file selection with **Select all / Unselect all** and bulk **Make public / Make private / Download / Delete / Remove**.
+- Added bulk download choices: **individual downloads (default)** and **ZIP folder** download.
+- Improved previews for photos/videos/text (thumbnail + modal preview; audio/text rendering in modal).
+- Improved video/audio/text icons and added filename hover tooltip.
+- Text notes added from the UI are stored as text items (label shown in UI), copy action copies text content, and downloads/ZIP export use `.txt` filenames for extension-less text notes.
+
+---
+
 ## Repository Structure
 
 ```text
@@ -255,6 +266,7 @@ LanX core remains dependency-free. `lanx_core/downloader.py` only shells out whe
   - `POST /api/file/delete` (user/host) — delete owned file and emit tombstone
   - `POST /api/file/hide` (user/host) — remove a shared file from the user's Received list
   - `GET /api/file/stream?id=...` (user/host) — authenticated in-app/browser stream (session required)
+  - `GET /api/files/archive?ids=<id,id,...>&name=<name>.zip` (user/host) — downloads selected visible files as a ZIP (local or remote peer files; unauthenticated in no-passcode local mode, subject to normal session/visibility rules)
   - `POST /api/download` (host) — parallel chunked download (`<= 1 MB` single chunk, `> 1 MB` up to 6 parallel 256 KB+ chunks + SHA-256 verification)
   - `GET /api/fs/list`, `POST /api/fs/mkdir`, `POST /api/library/add`, `POST /api/download/delete` (host)
 - **Peers, Chat & Settings**:

@@ -9,6 +9,8 @@ let activeMode = localStorage.getItem('lanx-mode') === 'downloader' ? 'downloade
 let dlFormat = 'mp3', dlQuality = 'best', dlInfo = null;
 const DL_VIDEO_QUALITIES = [144, 240, 360, 480, 720, 1080, 1440, 2160];
 const DL_AUDIO_QUALITIES = [64, 128, 192, 320];
+let bulkSelected = {private: new Set(), public: new Set(), received: new Set()};
+let bulkMode = null; // {action:'download', ids:[], tab:'private'|'public'|'received'}
 
 const ESC_MAP = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'};
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ESC_MAP[c]);
@@ -27,15 +29,74 @@ const ICON = {
   moon: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
   folder: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
   file: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
-  video: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 8 16 12 10 16 10 8"/></svg>',
-  audio: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
+  video: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="14" height="14" rx="3"/><path d="M16.5 9l4-2.2v10.4l-4-2.2z"/><polygon points="8 9 12 12 8 15 8 9" fill="currentColor" stroke="none"/></svg>',
+  audio: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l10-2v12"/><circle cx="7" cy="18" r="2.5"/><circle cx="17" cy="16" r="2.5"/><path d="M9 10l10-2" /></svg>',
   image: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
+  text: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z"/><polyline points="14 2 14 8 20 8"/><line x1="8.2" y1="13" x2="15.8" y2="13"/><line x1="8.2" y1="16.5" x2="13.8" y2="16.5"/><line x1="8.2" y1="9.5" x2="10.5" y2="9.5"/></svg>',
   archive: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>',
 };
 
 let activeFileTab = 'private';
 let activeQrTab = 'pair', qrCountdownTimer = null, qrExpiresAt = 0;
 let internalCopy = false;
+
+function currentTabIds(){
+  if(!S) return [];
+  if(activeFileTab === 'private') return S.my_files.filter(f => safeVis(f.visibility) === 'private').map(f => f.id);
+  if(activeFileTab === 'public') return S.my_files.filter(f => safeVis(f.visibility) !== 'private').map(f => f.id);
+  return (S.network_files || []).map(f => f.id);
+}
+function selectedIdsForTab(tab){
+  const ids = (tab === 'private' ? (S?.my_files||[]).filter(f=>safeVis(f.visibility)==='private') :
+              tab === 'public' ? (S?.my_files||[]).filter(f=>safeVis(f.visibility)!=='private') :
+              (S?.network_files||[])).map(f=>f.id);
+  const set = bulkSelected[tab] || new Set();
+  return ids.filter(id => set.has(id));
+}
+function pruneBulkSelection(){
+  if(!S) return;
+  const valid = {
+    private: new Set(S.my_files.filter(f=>safeVis(f.visibility)==='private').map(f=>f.id)),
+    public: new Set(S.my_files.filter(f=>safeVis(f.visibility)!=='private').map(f=>f.id)),
+    received: new Set((S.network_files||[]).map(f=>f.id)),
+  };
+  ['private','public','received'].forEach(tab => {
+    bulkSelected[tab] = new Set([...bulkSelected[tab]].filter(id => valid[tab].has(id)));
+  });
+}
+function renderBulkBar(){
+  const bar = $('bulkbar'); if(!bar || !S) return;
+  const ids = currentTabIds();
+  const set = bulkSelected[activeFileTab] || new Set();
+  const sel = ids.filter(id => set.has(id));
+  $('bulkcount').textContent = sel.length + ' selected';
+  const all = ids.length > 0 && sel.length === ids.length;
+  const some = sel.length > 0 && !all;
+  $('selectall').checked = all;
+  $('selectall').indeterminate = some;
+  $('selectalllabel').textContent = all ? 'Unselect all' : 'Select all';
+  const isHost = S && S.me && S.me.role === 'host';
+  const mine = activeFileTab !== 'received';
+  $('bulkpublic').style.display = mine ? '' : 'none';
+  $('bulkprivate').style.display = mine ? '' : 'none';
+  $('bulkdelete').style.display = (mine || isHost || activeFileTab === 'received') ? '' : 'none';
+  $('bulkdelete').textContent = mine ? 'Delete' : 'Remove';
+  $('bulkdl').disabled = sel.length === 0;
+  $('bulkdelete').disabled = sel.length === 0;
+  $('bulkpublic').disabled = sel.length === 0;
+  $('bulkprivate').disabled = sel.length === 0;
+}
+function getFileById(fid){
+  if(!S) return null;
+  return (S.my_files||[]).find(x=>x.id===fid) || (S.network_files||[]).find(x=>x.id===fid) || null;
+}
+function nameForIds(ids){
+  if(ids.length === 1){
+    const f = getFileById(ids[0]);
+    return f ? f.name : 'file';
+  }
+  return 'LanX-files-' + ids.length + '.zip';
+}
 
 function fileIcon(name){
   const ext = (String(name || '').split('.').pop() || '').toLowerCase();
@@ -46,9 +107,97 @@ function fileIcon(name){
   return ['doc', ICON.file];
 }
 
-function fileBadge(name){
-  const [kind, svg] = fileIcon(name);
-  return '<span class="ficon ficon-' + kind + '">' + svg + '</span>';
+function fileBadge(name, fid, extraCls){
+  const rawKind = fileIcon(name)[0];
+  const kind = isTextName(name) ? 'text' : rawKind;
+  const svg = ({video: ICON.video, audio: ICON.audio, image: ICON.image, archive: ICON.archive, text: ICON.text, doc: ICON.file}[kind] || ICON.file);
+  const cls = 'ficon ficon-' + kind + (extraCls ? ' ' + extraCls : '');
+  const preview = fid ? filePreview(fid, name) : '';
+  if(preview){
+    return '<button type="button" class="' + cls + ' has-preview" data-preview="' + esc(fid) + '" title="' + esc(name) + '">' +
+      preview + '<span class="ficon-fallback">' + svg + '</span></button>';
+  }
+  return '<span class="' + cls + '" title="' + esc(name) + '">' + svg + '</span>';
+}
+
+function fileExt(name){
+  return (String(name || '').split('.').pop() || '').toLowerCase();
+}
+function isImageName(name){ return ['png','jpg','jpeg','gif','webp','bmp','avif','svg'].includes(fileExt(name)); }
+function isVideoName(name){ return ['mp4','webm','mov','m4v','ogv'].includes(fileExt(name)); }
+function isAudioName(name){ return ['mp3','wav','ogg','m4a','aac','flac','opus'].includes(fileExt(name)); }
+function isTextName(name){ 
+  const ext = fileExt(name);
+  if(['txt','md','log','json','csv','xml','yaml','yml','ini','cfg','conf','py','js','ts','html','css','sh'].includes(ext)) return true;
+  // Treat extension-less text notes (created from "Add text") as text items.
+  const n = String(name || '');
+  return !!n && !n.includes('.') && n.length <= 60;
+}
+function isTextNoteItem(name){
+  const ext = fileExt(name);
+  if(ext === 'txt' || ext === 'md' || ext === 'log') return true;
+  const n = String(name || '');
+  return !!n && !n.includes('.') && n.length <= 60;
+}
+function downloadNameForText(name){
+  const n = String(name || 'note');
+  if(/\.(txt|md|log)$/i.test(n)) return n;
+  // sanitize to a safe filename
+  const base = n.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'note';
+  return base + '.txt';
+}
+async function copyTextItem(fid, btn){
+  try{
+    const r = await fetch(fileStreamUrl(fid));
+    if(!r.ok) throw new Error('fetch failed');
+    const text = await r.text();
+    await copyText(text, btn, '✓ Text copied');
+  }catch(e){
+    toast('Could not copy text');
+  }
+}
+function filePreview(fid, name){
+  const url = fileStreamUrl(fid);
+  if(isImageName(name)){
+    return '<img class="file-thumb" loading="lazy" src="' + esc(url) + '" alt="">';
+  }
+  if(isVideoName(name)){
+    // lightweight muted preview frame; click opens full preview modal
+    return '<video class="file-thumb" muted preload="metadata" src="' + esc(url) + '#t=0.1"></video>';
+  }
+  return '';
+}
+
+function openFilePreview(fid){
+  const f = getFileById(fid);
+  if(!f) return;
+  const url = fileStreamUrl(fid);
+  const name = f.name || 'file';
+  const body = $('previewbody');
+  const title = $('previewtitle');
+  const meta = $('previewmeta');
+  title.textContent = name;
+  meta.textContent = fmt(f.size || 0) + (f.owner_name ? ' · from ' + f.owner_name : '');
+  $('previewdownload').dataset.fid = fid;
+  $('previewopen').href = url;
+  let html = '';
+  if(isImageName(name)){
+    html = '<img class="preview-media" src="' + esc(url) + '" alt="' + esc(name) + '">';
+  }else if(isVideoName(name)){
+    html = '<video class="preview-media" controls preload="metadata" src="' + esc(url) + '"></video>';
+  }else if(isAudioName(name)){
+    html = '<div class="preview-audio"><div class="ficon ficon-audio preview-audio-icon">' + ICON.audio + '</div><audio controls preload="metadata" src="' + esc(url) + '" style="width:100%"></audio></div>';
+  }else if(isTextName(name)){
+    html = '<div class="preview-text-wrap"><div class="preview-text-actions"><button class="tiny icon-btn" id="previewcopytext" data-fid="' + esc(fid) + '">Copy text</button></div><div class="preview-text" id="previewtext">Loading text…</div></div>';
+    fetch(url).then(r => r.text()).then(t => {
+      const el = $('previewtext');
+      if(el) el.textContent = t.length > 200000 ? t.slice(0, 200000) + '\n\n…(truncated)…' : t;
+    }).catch(() => { const el = $('previewtext'); if(el) el.textContent = 'Could not load text preview.'; });
+  }else{
+    html = '<div class="preview-generic">' + fileBadge(name, '', 'preview-big') + '<div><b>' + esc(name) + '</b><p class="hint" style="margin:6px 0 0">Preview not available for this file type. Use Download or Open.</p></div></div>';
+  }
+  body.innerHTML = html;
+  $('previewmodal').style.display = 'flex';
 }
 
 function fmt(n){
@@ -260,29 +409,41 @@ function render(){
   }
 
   $('mycount').textContent = (S.my_files.length + S.network_files.length) ? (S.my_files.length + S.network_files.length) + ' files' : '';
-  if(changed('myfiles', [S.my_files, S.network])){
+  pruneBulkSelection();
+  if(changed('myfiles', [S.my_files, S.network, [...bulkSelected.private], [...bulkSelected.public]])){
     const users = S.network.filter(u => u.id !== S.me.user_id);
     const pubFiles = S.my_files.filter(f => safeVis(f.visibility) !== 'private');
     const privFiles = S.my_files.filter(f => safeVis(f.visibility) === 'private');
     $('pubcount').textContent = String(pubFiles.length);
     $('privcount').textContent = String(privFiles.length);
 
-    const renderMyRow = (f, allowCopyDl) => {
+    const renderMyRow = (f, allowCopyDl, tab) => {
       const vis = safeVis(f.visibility);
       const sel = selectedUsers[f.id] || f.selected || [];
-      return '<div class="file-item">' +
-        '<div class="row" style="border:0;padding:0;flex-wrap:wrap">' +
-        fileBadge(f.name) +
-        '<div class="info"><b>' + esc(f.name) + '</b>' +
-        '<small>' + fmt(f.size) + ' · <span class="badge ' + vis + '">' + esc(vis) + '</span></small></div>' +
+      const checked = (bulkSelected[tab] || new Set()).has(f.id);
+      const kind = fileIcon(f.name)[0];
+      const textItem = isTextName(f.name);
+      const copyBtnHtml = textItem
+        ? '<button class="tiny icon-btn" data-copytext="' + esc(f.id) + '" title="Copy text" aria-label="Copy text">' + ICON.copy + '</button>'
+        : (allowCopyDl ? '<button class="tiny icon-btn" data-sharelink="' + esc(f.id) + '" title="Copy share link" aria-label="Copy share link">' + ICON.copy + '</button>' : '');
+      return '<div class="file-item' + (checked ? ' is-selected' : '') + '">' +
+        '<div class="row file-row" style="border:0;padding:0;flex-wrap:wrap">' +
+        '<label class="file-select" title="Select file"><input type="checkbox" data-pick="' + esc(f.id) + '" data-picktab="' + tab + '" ' + (checked ? 'checked' : '') + '></label>' +
+        fileBadge(f.name, f.id) +
+        '<div class="info file-info-main" data-preview-open="' + esc(f.id) + '" title="' + esc(f.name) + '">' +
+          '<b class="file-name" title="' + esc(f.name) + '">' + esc(f.name) + '</b>' +
+          '<small>' + fmt(f.size) + ' · <span class="badge ' + vis + '">' + esc(vis) + '</span>' +
+          (kind === 'image' ? ' · <span class="file-kind">Photo</span>' : kind === 'video' ? ' · <span class="file-kind">Video</span>' : textItem ? ' · <span class="file-kind">Text</span>' : '') +
+          '</small>' +
+        '</div>' +
         '<div class="row-actions">' +
         '<select class="vis-select" data-vis-sel="' + esc(f.id) + '" title="Change visibility">' +
         '<option value="private"' + (vis === 'private' ? ' selected' : '') + '>Private</option>' +
         '<option value="public"' + (vis === 'public' ? ' selected' : '') + '>Public</option>' +
         '<option value="selected"' + (vis === 'selected' ? ' selected' : '') + '>Selected</option>' +
         '</select>' +
-        (allowCopyDl ? '<button class="tiny icon-btn" data-sharelink="' + esc(f.id) + '" title="Copy share link" aria-label="Copy share link">' + ICON.copy + '</button>' +
-          '<button class="tiny icon-btn" data-dlmy="' + esc(f.id) + '" title="Download" aria-label="Download">' + ICON.dl + '</button>' : '') +
+        copyBtnHtml +
+        '<button class="tiny icon-btn" data-dlone="' + esc(f.id) + '" title="Download" aria-label="Download">' + ICON.dl + '</button>' +
         '<button class="tiny icon-btn danger-icon" data-delfile="' + esc(f.id) + '" title="Remove" aria-label="Remove">' + ICON.trash + '</button>' +
         '</div></div>' +
         (allowCopyDl && vis === 'selected' ? '<div class="users">' + (users.length ? users.map(u =>
@@ -292,32 +453,44 @@ function render(){
     };
 
     $('pubfiles').innerHTML = pubFiles.length
-      ? pubFiles.map(f => renderMyRow(f, true)).join('')
+      ? pubFiles.map(f => renderMyRow(f, true, 'public')).join('')
       : '<div class="empty">No public files — switch a private file to Public or Selected</div>';
     $('privfiles').innerHTML = privFiles.length
-      ? privFiles.map(f => renderMyRow(f, false)).join('')
+      ? privFiles.map(f => renderMyRow(f, false, 'private')).join('')
       : '<div class="empty">No private files yet — drop files above to get started</div>';
   }
 
-  $('netfilecount').textContent = String(S.network_files.length);
-  if(changed('netfiles', S.network_files)){
-    $('netfiles').innerHTML = S.network_files.length ? S.network_files.map(f => {
+  $('netfilecount').textContent = String((S.network_files||[]).length);
+  if(changed('netfiles', [S.network_files, [...bulkSelected.received]])){
+    $('netfiles').innerHTML = (S.network_files && S.network_files.length) ? S.network_files.map(f => {
       const vis = safeVis(f.visibility);
       const d = f.download;
       const pct = d && d.size ? Math.min(100, Math.round(d.done / d.size * 100)) : 0;
       const err = d && d.status === 'failed' && d.error ? ' · <span style="color:var(--danger)">' + esc(d.error) + '</span>' : '';
-      return '<div class="row" style="flex-wrap:wrap">' +
-        fileBadge(f.name) +
-        '<div class="info"><b>' + esc(f.name) + '</b><small>' + fmt(f.size) +
-        ' · from ' + esc(f.owner_name) + ' · <span class="badge ' + vis + '">' + esc(vis) + '</span>' + err + '</small>' +
-        (d && d.status === 'downloading' ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : '') + '</div>' +
+      const checked = (bulkSelected.received || new Set()).has(f.id);
+      const kind = fileIcon(f.name)[0];
+      const textItem = isTextName(f.name);
+      const copyBtnHtml = textItem
+        ? '<button class="tiny icon-btn" data-copytext="' + esc(f.id) + '" title="Copy text" aria-label="Copy text">' + ICON.copy + '</button>'
+        : '<button class="tiny icon-btn" data-copyurl="' + esc(f.id) + '" title="Copy link" aria-label="Copy link">' + ICON.copy + '</button>';
+      return '<div class="row file-row' + (checked ? ' is-selected' : '') + '" style="flex-wrap:wrap">' +
+        '<label class="file-select" title="Select file"><input type="checkbox" data-pick="' + esc(f.id) + '" data-picktab="received" ' + (checked ? 'checked' : '') + '></label>' +
+        fileBadge(f.name, f.id) +
+        '<div class="info file-info-main" data-preview-open="' + esc(f.id) + '" title="' + esc(f.name) + '">' +
+          '<b class="file-name" title="' + esc(f.name) + '">' + esc(f.name) + '</b>' +
+          '<small>' + fmt(f.size) + ' · from ' + esc(f.owner_name) + ' · <span class="badge ' + vis + '">' + esc(vis) + '</span>' +
+          (kind === 'image' ? ' · <span class="file-kind">Photo</span>' : kind === 'video' ? ' · <span class="file-kind">Video</span>' : textItem ? ' · <span class="file-kind">Text</span>' : '') +
+          err + '</small>' +
+          (d && d.status === 'downloading' ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : '') +
+        '</div>' +
         '<div class="row-actions">' +
-        '<button class="tiny icon-btn" data-copyurl="' + esc(f.id) + '" title="Copy link" aria-label="Copy link">' + ICON.copy + '</button>' +
-        '<button class="icon-btn" data-dl="' + esc(f.id) + '" ' + (d && d.status === 'downloading' ? 'disabled' : '') + ' title="Download" aria-label="Download">' + ICON.dl + '</button>' +
+        copyBtnHtml +
+        '<button class="icon-btn" data-dlone="' + esc(f.id) + '" ' + (d && d.status === 'downloading' ? 'disabled' : '') + ' title="Download" aria-label="Download">' + ICON.dl + '</button>' +
         '<button class="tiny icon-btn danger-icon" data-hide="' + esc(f.id) + '" title="Remove" aria-label="Remove">' + ICON.trash + '</button>' +
         '</div></div>';
     }).join('') : '<div class="empty">No files shared with you yet</div>';
   }
+  renderBulkBar();
 
   if(isHost && changed('downloads', S.downloads)){
     $('downloads').innerHTML = S.downloads.length ? S.downloads.map(d =>
@@ -371,6 +544,8 @@ function fileStreamUrl(fid){
 }
 
 $('myfiles').onclick = async e => {
+  const previewBtn = e.target.closest('[data-preview]');
+  if(previewBtn){ openFilePreview(previewBtn.dataset.preview); return; }
   const shareBtn = e.target.closest('[data-sharelink]');
   if(shareBtn){
     const r = await api('/api/file/share-link', {id: shareBtn.dataset.sharelink});
@@ -383,18 +558,38 @@ $('myfiles').onclick = async e => {
     copyText(fileStreamUrl(copyBtn.dataset.copyurl), copyBtn, '✓ File link copied');
     return;
   }
-  const dlBtn = e.target.closest('[data-dlmy]');
+  const copyTextBtn = e.target.closest('[data-copytext]');
+  if(copyTextBtn){
+    await copyTextItem(copyTextBtn.dataset.copytext, copyTextBtn);
+    return;
+  }
+  const dlBtn = e.target.closest('[data-dlone]');
   if(dlBtn){
-    openDownloadModal(dlBtn.dataset.dlmy);
+    openDownloadModal([dlBtn.dataset.dlone], activeFileTab);
     return;
   }
   const del = e.target.closest('[data-delfile]');
   if(del){
+    if(!confirm('Delete this file?')) return;
     api('/api/file/delete', {id: del.dataset.delfile}).then(() => { toast('File removed'); poll(); });
+    return;
+  }
+  const row = e.target.closest('[data-preview-open]');
+  if(row && !e.target.closest('button') && !e.target.closest('select') && !e.target.closest('label') && !e.target.closest('input')){
+    openFilePreview(row.dataset.previewOpen);
   }
 };
 
 $('myfiles').onchange = e => {
+  const pick = e.target.closest('[data-pick]');
+  if(pick){
+    const tab = pick.dataset.picktab;
+    const set = bulkSelected[tab] || new Set();
+    if(pick.checked) set.add(pick.dataset.pick); else set.delete(pick.dataset.pick);
+    bulkSelected[tab] = set;
+    render(); // refresh highlight + bar
+    return;
+  }
   const visSel = e.target.closest('[data-vis-sel]');
   if(visSel){
     const id = visSel.dataset.visSel;
@@ -408,16 +603,36 @@ $('myfiles').onchange = e => {
   api('/api/file/visibility', {id, visibility: 'selected', selected: selectedUsers[id]});
 };
 
-$('netfiles').onclick = e => {
+$('netfiles').onclick = async e => {
+  const previewBtn = e.target.closest('[data-preview]');
+  if(previewBtn){ openFilePreview(previewBtn.dataset.preview); return; }
   const copyBtn = e.target.closest('[data-copyurl]');
   if(copyBtn){
     copyText(fileStreamUrl(copyBtn.dataset.copyurl), copyBtn, '✓ File link copied');
     return;
   }
-  const dl = e.target.closest('[data-dl]');
-  if(dl){ openDownloadModal(dl.dataset.dl); return; }
+  const copyTextBtn = e.target.closest('[data-copytext]');
+  if(copyTextBtn){
+    await copyTextItem(copyTextBtn.dataset.copytext, copyTextBtn);
+    return;
+  }
+  const dl = e.target.closest('[data-dlone]');
+  if(dl){ openDownloadModal([dl.dataset.dlone], 'received'); return; }
   const hide = e.target.closest('[data-hide]');
   if(hide) api('/api/file/hide', {id: hide.dataset.hide}).then(() => { toast('Removed from list'); poll(); });
+  const row = e.target.closest('[data-preview-open]');
+  if(row && !e.target.closest('button') && !e.target.closest('select') && !e.target.closest('label') && !e.target.closest('input')){
+    openFilePreview(row.dataset.previewOpen);
+  }
+};
+$('netfiles').onchange = e => {
+  const pick = e.target.closest('[data-pick]');
+  if(!pick) return;
+  const tab = pick.dataset.picktab || 'received';
+  const set = bulkSelected[tab] || new Set();
+  if(pick.checked) set.add(pick.dataset.pick); else set.delete(pick.dataset.pick);
+  bulkSelected[tab] = set;
+  render();
 };
 
 $('downloads').onclick = e => {
@@ -443,39 +658,107 @@ $('downloads').onclick = e => {
   }
 };
 
-function openDownloadModal(fid){
-  const f = (S.network_files || []).find(x => x.id === fid) || (S.my_files || []).find(x => x.id === fid);
-  if(!f) return;
-  const isHost = S.me.role === 'host';
-  pendingDlId = fid;
-  $('dlfileinfo').textContent = f.name + ' (' + fmt(f.size) + ')' + (f.owner_name ? ' from ' + f.owner_name : '');
+function openDownloadModal(ids, tab){
+  const list = Array.isArray(ids) ? ids.filter(Boolean) : [ids];
+  const valid = list.map(getFileById).filter(Boolean);
+  if(!valid.length){ toast('No file selected'); return; }
+  const isHost = S && S.me && S.me.role === 'host';
+  const multi = valid.length > 1;
+  pendingDlId = valid[0].id; // legacy single-download action
+  bulkMode = {action:'download', ids: valid.map(f=>f.id), tab: tab || activeFileTab};
+  const totalSize = valid.reduce((n,f)=>n + (Number(f.size)||0), 0);
+  $('dlfileinfo').textContent = multi
+    ? (valid.length + ' files selected (' + fmt(totalSize) + ') — choose how to download')
+    : (valid[0].name + ' (' + fmt(valid[0].size) + ')' + (valid[0].owner_name ? ' from ' + valid[0].owner_name : ''));
   $('dlfolder-field').style.display = isHost ? '' : 'none';
   $('dlconfirm').style.display = isHost ? '' : 'none';
-  $('dlfolder').value = S.settings.downloads_dir || '';
-  $('dlfilename').value = f.name;
+  $('dlfolder').value = (S && S.settings.downloads_dir) || '';
+  const single = valid[0];
+  $('dlfilename').value = multi ? nameForIds(bulkMode.ids) : (isTextNoteItem(single.name) ? downloadNameForText(single.name) : single.name);
+  $('dlfilename').disabled = multi;
+  $('dlfilename').style.opacity = multi ? '0.75' : '';
+  $('dlfilename').style.opacity = multi ? '0.75' : '';
+  // configure buttons
+  $('dlconfirm').textContent = multi ? 'Save individually to path' : 'Save to path';
+  $('dlbrowser').textContent = multi ? 'Download individually (default)' : 'Download in browser';
+  // zip option (create if missing)
+  let zipBtn = $('dlzip');
+  if(!zipBtn){
+    zipBtn = document.createElement('button');
+    zipBtn.id = 'dlzip';
+    zipBtn.className = 'ghost';
+    zipBtn.textContent = 'Download as ZIP folder';
+    $('dlbrowser').insertAdjacentElement('afterend', zipBtn);
+  }
+  zipBtn.style.display = multi ? '' : 'none';
+  zipBtn.textContent = 'Download as ZIP folder';
   $('dlmodal').style.display = 'flex';
 }
 
 bindModalClose('dlmodal', 'dlcancel');
 $('dlbrowse').onclick = () => openDirBrowser($('dlfolder').value, p => { $('dlfolder').value = p; });
 $('dlconfirm').onclick = async () => {
-  if(!pendingDlId) return;
+  const mode = bulkMode && bulkMode.action === 'download' ? bulkMode : {ids:[pendingDlId]};
+  const ids = (mode.ids || []).filter(Boolean);
+  if(!ids.length) return;
   const dir = $('dlfolder').value.trim();
-  const name = $('dlfilename').value.trim();
-  const r = await api('/api/download', {id: pendingDlId, dir, name});
-  if(r.ok){ $('dlmodal').style.display = 'none'; toast('Saving to ' + (r.dir || dir), true); poll(); }
-  else toast(r.error || 'Could not start download');
+  if(ids.length === 1){
+    const f = getFileById(ids[0]);
+    let name = $('dlfilename').value.trim();
+    if(f && isTextNoteItem(f.name)) name = downloadNameForText(name || f.name);
+    const r = await api('/api/download', {id: ids[0], dir, name});
+    if(r.ok){ $('dlmodal').style.display = 'none'; toast('Saving to ' + (r.dir || dir), true); poll(); }
+    else toast(r.error || 'Could not start download');
+    return;
+  }
+  let ok = 0, fail = 0;
+  for(const id of ids){
+    const r = await api('/api/download', {id, dir});
+    if(r && r.ok) ok++; else fail++;
+  }
+  $('dlmodal').style.display = 'none';
+  toast((ok ? ('Saving ' + ok + ' file(s) to ' + (dir || 'download folder')) : 'No downloads started') + (fail ? (', ' + fail + ' failed') : ''), ok>0 && fail===0);
+  poll();
 };
 $('dlbrowser').onclick = () => {
-  if(!pendingDlId) return;
+  const mode = bulkMode && bulkMode.action === 'download' ? bulkMode : {ids:[pendingDlId]};
+  const ids = (mode.ids || []).filter(Boolean);
+  if(!ids.length) return;
   $('dlmodal').style.display = 'none';
+  // individual browser downloads (default for bulk)
+  ids.forEach((id, i) => {
+    setTimeout(() => {
+      const f = getFileById(id);
+      const a = document.createElement('a');
+      a.href = fileStreamUrl(id);
+      a.download = f ? (isTextNoteItem(f.name) ? downloadNameForText(f.name) : f.name) : '';
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }, i * 250);
+  });
+  toast(ids.length > 1 ? ('Started ' + ids.length + ' downloads') : 'Download started', true);
+};
+document.addEventListener('click', async (e) => {
+  const zipBtn = e.target.closest('#dlzip');
+  if(!zipBtn) return;
+  const mode = bulkMode && bulkMode.action === 'download' ? bulkMode : {ids:[pendingDlId]};
+  const ids = (mode.ids || []).filter(Boolean);
+  if(ids.length < 2){ toast('Select multiple files for ZIP'); return; }
+  const name = nameForIds(ids);
+  const url = '/api/files/archive?ids=' + encodeURIComponent(ids.join(',')) + '&name=' + encodeURIComponent(name);
+  $('dlmodal').style.display = 'none';
+  // trigger browser download via navigation to GET endpoint
   const a = document.createElement('a');
-  a.href = '/api/file/stream?id=' + encodeURIComponent(pendingDlId);
-  a.download = $('dlfilename').value.trim() || '';
+  a.href = url;
+  a.download = name;
+  a.rel = 'noopener';
   document.body.appendChild(a);
   a.click();
   a.remove();
-};
+  toast('Preparing ZIP download…', true);
+});
 
 async function loadDir(path){
   const r = await api('/api/fs/list?path=' + encodeURIComponent(path || ''));
@@ -722,13 +1005,18 @@ $('drop').addEventListener('dragover', e => { e.preventDefault(); $('drop').clas
 $('drop').addEventListener('dragleave', () => $('drop').classList.remove('drag'));
 $('drop').addEventListener('drop', e => { e.preventDefault(); $('drop').classList.remove('drag'); addFiles(e.dataTransfer.files); });
 
+function textLabel(text){
+  const t = String(text || '').trim().replace(/\s+/g, ' ');
+  if(!t) return 'Text note';
+  return t.length > 48 ? t.slice(0, 48) + '…' : t;
+}
 function saveTextToPrivate(rawText){
   const text = String(rawText || '').trim();
   if(!text) return;
-  const slug = text.slice(0, 28).replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
-  const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
-  const filename = (slug ? 'text_' + slug : 'note_' + stamp) + '.txt';
-  const file = new File([text], filename, {type: 'text/plain;charset=utf-8'});
+  // Store as a real "text item" (not a .txt filename) for a cleaner UI.
+  const label = textLabel(text);
+  const blob = new Blob([text], {type: 'text/plain;charset=utf-8'});
+  const file = new File([blob], label, {type: 'text/plain;charset=utf-8'});
   addFiles([file]);
 }
 
@@ -887,6 +1175,51 @@ $('filetabs').onclick = e => {
   $('tab-public').style.display = activeFileTab === 'public' ? '' : 'none';
   $('tab-private').style.display = activeFileTab === 'private' ? '' : 'none';
   $('tab-received').style.display = activeFileTab === 'received' ? '' : 'none';
+  renderBulkBar();
+};
+
+$('selectall').onchange = () => {
+  const ids = currentTabIds();
+  const set = bulkSelected[activeFileTab] || new Set();
+  if($('selectall').checked) ids.forEach(id => set.add(id));
+  else ids.forEach(id => set.delete(id));
+  bulkSelected[activeFileTab] = set;
+  render();
+};
+$('bulkdl').onclick = () => {
+  const ids = selectedIdsForTab(activeFileTab);
+  if(!ids.length) return toast('Select files first');
+  openDownloadModal(ids, activeFileTab);
+};
+$('bulkpublic').onclick = async () => {
+  const ids = selectedIdsForTab(activeFileTab);
+  if(!ids.length) return toast('Select files first');
+  let ok=0;
+  for(const id of ids){ const r = await api('/api/file/visibility', {id, visibility:'public', selected:selectedUsers[id]||[]}); if(r && r.ok) ok++; }
+  toast(ok + ' file(s) set to public', ok>0); poll();
+};
+$('bulkprivate').onclick = async () => {
+  const ids = selectedIdsForTab(activeFileTab);
+  if(!ids.length) return toast('Select files first');
+  let ok=0;
+  for(const id of ids){ const r = await api('/api/file/visibility', {id, visibility:'private', selected:[]}); if(r && r.ok) ok++; }
+  toast(ok + ' file(s) set to private', ok>0); poll();
+};
+$('bulkdelete').onclick = async () => {
+  const ids = selectedIdsForTab(activeFileTab);
+  if(!ids.length) return toast('Select files first');
+  const mine = activeFileTab !== 'received';
+  if(!confirm((mine ? 'Delete ' : 'Remove ') + ids.length + ' selected file(s)?')) return;
+  let ok=0;
+  for(const id of ids){
+    const r = await api(mine ? '/api/file/delete' : '/api/file/hide', {id});
+    if(r && r.ok) ok++;
+  }
+  const set = bulkSelected[activeFileTab] || new Set();
+  ids.forEach(id => set.delete(id));
+  bulkSelected[activeFileTab] = set;
+  toast(ok + ' file(s) ' + (mine ? 'deleted' : 'removed'), ok>0);
+  poll();
 };
 
 $('qrclose').onclick = () => { stopQrTimer(); $('qrmodal').style.display = 'none'; };
@@ -896,6 +1229,22 @@ $('portalchip').onclick = () => {
   const u = $('portalchip').dataset.url;
   if(u) window.location.href = u;
 };
+
+bindModalClose('previewmodal', 'previewclose');
+$('previewdownload').onclick = () => {
+  const fid = $('previewdownload').dataset.fid;
+  if(fid) openDownloadModal([fid], activeFileTab);
+};
+$('previewbody').addEventListener('click', async (e) => {
+  const copyBtn = e.target.closest('#previewcopytext');
+  if(copyBtn){
+    const fid = copyBtn.dataset.fid;
+    if(fid) await copyTextItem(fid, copyBtn);
+    return;
+  }
+  const media = e.target.closest('img.preview-media');
+  if(media){ window.open(media.src, '_blank', 'noopener'); }
+});
 $('homelink').onclick = e => {
   e.preventDefault();
   localStorage.setItem('lanx-mode', 'p2p');
