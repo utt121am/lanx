@@ -34,31 +34,126 @@ const ICON = {
   image: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
   text: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z"/><polyline points="14 2 14 8 20 8"/><line x1="8.2" y1="13" x2="15.8" y2="13"/><line x1="8.2" y1="16.5" x2="13.8" y2="16.5"/><line x1="8.2" y1="9.5" x2="10.5" y2="9.5"/></svg>',
   archive: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>',
+  pin: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
+  tag: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>',
 };
 
 let activeFileTab = 'private';
 let activeQrTab = 'pair', qrCountdownTimer = null, qrExpiresAt = 0;
 let internalCopy = false;
+let fileFilter = {q: '', type: 'all'};
+let tagModalFid = '', tagDraft = [];
 
-function currentTabIds(){
+function tabFiles(tab){
   if(!S) return [];
-  if(activeFileTab === 'private') return S.my_files.filter(f => safeVis(f.visibility) === 'private').map(f => f.id);
-  if(activeFileTab === 'public') return S.my_files.filter(f => safeVis(f.visibility) !== 'private').map(f => f.id);
-  return (S.network_files || []).map(f => f.id);
+  if(tab === 'private') return (S.my_files || []).filter(f => safeVis(f.visibility) === 'private');
+  if(tab === 'public') return (S.my_files || []).filter(f => safeVis(f.visibility) !== 'private');
+  return (S.network_files || []);
+}
+function fileKind(name){
+  const ext = fileExt(name);
+  if(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif', 'heic', 'heif', 'ico', 'tif', 'tiff'].includes(ext)) return 'photo';
+  if(['mp4', 'mkv', 'webm', 'mov', 'avi', 'm4v', 'ogv', 'flv', 'wmv'].includes(ext)) return 'video';
+  if(['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'opus', 'wma'].includes(ext)) return 'audio';
+  if(isTextName(name)) return 'text';
+  if(['pdf', 'doc', 'docx', 'odt', 'rtf', 'xls', 'xlsx', 'ods', 'ppt', 'pptx', 'odp', 'epub', 'pages', 'numbers', 'key'].includes(ext)) return 'document';
+  if(['zip', 'tar', 'gz', 'tgz', '7z', 'rar', 'xz', 'bz2', 'deb', 'rpm', 'whl', 'apk', 'dmg', 'iso'].includes(ext)) return 'archive';
+  return 'other';
+}
+function matchesFileFilter(file){
+  const rawQ = String(fileFilter.q || '').trim().toLowerCase();
+  const type = fileFilter.type || 'all';
+  if(type !== 'all' && fileKind(file.name) !== type) return false;
+  if(!rawQ) return true;
+  const tags = Array.isArray(file.tags) ? file.tags.map(t => String(t).toLowerCase()) : [];
+  if(rawQ.startsWith('#')){
+    const tq = rawQ.slice(1).trim();
+    return !tq || tags.some(t => t.includes(tq));
+  }
+  const hay = ((file.name || '') + ' ' + (file.owner_name || '') + ' ' + tags.join(' ')).toLowerCase();
+  return hay.includes(rawQ);
+}
+function collectAllTags(files){
+  const counts = new Map();
+  const labels = new Map();
+  (files || []).forEach(f => {
+    (Array.isArray(f.tags) ? f.tags : []).forEach(raw => {
+      const tag = String(raw || '').trim();
+      if(!tag) return;
+      const key = tag.toLowerCase();
+      counts.set(key, (counts.get(key) || 0) + 1);
+      if(!labels.has(key)) labels.set(key, tag);
+    });
+  });
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([key, count]) => ({key, label: labels.get(key), count}));
+}
+function renderTagSuggestions(){
+  const box = $('tagsuggestions');
+  if(!box || !S) return;
+  const activeTags = collectAllTags(tabFiles(activeFileTab));
+  const rawQ = String(fileFilter.q || '').trim().toLowerCase();
+  const qTag = rawQ.startsWith('#') ? rawQ.slice(1).trim() : rawQ;
+  const matchedActive = qTag ? activeTags.filter(t => t.key.includes(qTag)) : activeTags;
+  const activeKeys = new Set(activeTags.map(t => t.key));
+
+  const otherMatched = [];
+  if(qTag){
+    ['private', 'public', 'received'].forEach(tab => {
+      if(tab === activeFileTab) return;
+      collectAllTags(tabFiles(tab)).forEach(t => {
+        if(t.key.includes(qTag) && !activeKeys.has(t.key) && !otherMatched.some(x => x.key === t.key)){
+          otherMatched.push({...t, tab});
+        }
+      });
+    });
+  }
+
+  const list = matchedActive.slice(0, 16);
+  const otherList = otherMatched.slice(0, 6);
+  if(!list.length && !otherList.length){
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+  const tabNames = {private: 'Private', public: 'Public', received: 'Received'};
+  box.style.display = 'flex';
+  box.innerHTML = '<span class="tag-suggest-label">' + (qTag ? 'Matching tags:' : 'Tags:') + '</span>' +
+    list.map(t => {
+      const active = rawQ === ('#' + t.key) || rawQ === t.key;
+      return '<button type="button" class="tag-chip' + (active ? ' active' : '') + '" data-suggesttag="' + esc(t.label) + '" title="Filter by #' + esc(t.label) + '">' +
+        '#' + esc(t.label) + ' <small>' + t.count + '</small></button>';
+    }).join('') +
+    otherList.map(t =>
+      '<button type="button" class="tag-chip" data-suggesttag="' + esc(t.label) + '" data-suggesttab="' + esc(t.tab) + '" title="Switch to ' + esc(tabNames[t.tab]) + ' and filter by #' + esc(t.label) + '">' +
+      '#' + esc(t.label) + ' <small>' + esc(tabNames[t.tab]) + '</small></button>'
+    ).join('');
+}
+function renderFileTags(tags){
+  const list = Array.isArray(tags) ? tags : [];
+  if(!list.length) return '';
+  return '<div class="file-tags">' + list.map(t =>
+    '<button type="button" class="file-tag" data-filtertag="' + esc(t) + '" title="Search #' + esc(t) + '">#' + esc(t) + '</button>'
+  ).join('') + '</div>';
+}
+function visibleTabFiles(tab){
+  return tabFiles(tab).filter(matchesFileFilter);
+}
+function currentTabIds(){
+  return visibleTabFiles(activeFileTab).map(f => f.id);
 }
 function selectedIdsForTab(tab){
-  const ids = (tab === 'private' ? (S?.my_files||[]).filter(f=>safeVis(f.visibility)==='private') :
-              tab === 'public' ? (S?.my_files||[]).filter(f=>safeVis(f.visibility)!=='private') :
-              (S?.network_files||[])).map(f=>f.id);
+  const ids = tabFiles(tab).map(f => f.id);
   const set = bulkSelected[tab] || new Set();
   return ids.filter(id => set.has(id));
 }
 function pruneBulkSelection(){
   if(!S) return;
   const valid = {
-    private: new Set(S.my_files.filter(f=>safeVis(f.visibility)==='private').map(f=>f.id)),
-    public: new Set(S.my_files.filter(f=>safeVis(f.visibility)!=='private').map(f=>f.id)),
-    received: new Set((S.network_files||[]).map(f=>f.id)),
+    private: new Set(tabFiles('private').map(f=>f.id)),
+    public: new Set(tabFiles('public').map(f=>f.id)),
+    received: new Set(tabFiles('received').map(f=>f.id)),
   };
   ['private','public','received'].forEach(tab => {
     bulkSelected[tab] = new Set([...bulkSelected[tab]].filter(id => valid[tab].has(id)));
@@ -68,10 +163,11 @@ function renderBulkBar(){
   const bar = $('bulkbar'); if(!bar || !S) return;
   const ids = currentTabIds();
   const set = bulkSelected[activeFileTab] || new Set();
-  const sel = ids.filter(id => set.has(id));
-  $('bulkcount').textContent = sel.length + ' selected';
-  const all = ids.length > 0 && sel.length === ids.length;
-  const some = sel.length > 0 && !all;
+  const selVisible = ids.filter(id => set.has(id));
+  const selAllCount = selectedIdsForTab(activeFileTab).length;
+  $('bulkcount').textContent = selAllCount + ' selected' + (selAllCount !== selVisible.length ? ' (' + selVisible.length + ' shown)' : '');
+  const all = ids.length > 0 && selVisible.length === ids.length;
+  const some = selVisible.length > 0 && !all;
   $('selectall').checked = all;
   $('selectall').indeterminate = some;
   $('selectalllabel').textContent = all ? 'Unselect all' : 'Select all';
@@ -81,10 +177,13 @@ function renderBulkBar(){
   $('bulkprivate').style.display = mine ? '' : 'none';
   $('bulkdelete').style.display = (mine || isHost || activeFileTab === 'received') ? '' : 'none';
   $('bulkdelete').textContent = mine ? 'Delete' : 'Remove';
-  $('bulkdl').disabled = sel.length === 0;
-  $('bulkdelete').disabled = sel.length === 0;
-  $('bulkpublic').disabled = sel.length === 0;
-  $('bulkprivate').disabled = sel.length === 0;
+  const hasSel = selAllCount > 0;
+  $('bulkdl').disabled = !hasSel;
+  $('bulkdelete').disabled = !hasSel;
+  $('bulkpublic').disabled = !hasSel;
+  $('bulkprivate').disabled = !hasSel;
+  const hasFilter = Boolean((fileFilter.q || '').trim() || (fileFilter.type && fileFilter.type !== 'all'));
+  if($('filefilterclear')) $('filefilterclear').disabled = !hasFilter;
 }
 function getFileById(fid){
   if(!S) return null;
@@ -99,17 +198,17 @@ function nameForIds(ids){
 }
 
 function fileIcon(name){
-  const ext = (String(name || '').split('.').pop() || '').toLowerCase();
-  if(['mp4', 'mkv', 'webm', 'mov', 'avi', 'm4v'].includes(ext)) return ['video', ICON.video];
-  if(['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'opus'].includes(ext)) return ['audio', ICON.audio];
-  if(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif'].includes(ext)) return ['image', ICON.image];
-  if(['zip', 'tar', 'gz', 'tgz', '7z', 'rar', 'xz', 'deb', 'whl', 'apk'].includes(ext)) return ['archive', ICON.archive];
+  const ext = fileExt(name);
+  if(['mp4', 'mkv', 'webm', 'mov', 'avi', 'm4v', 'ogv', 'flv', 'wmv'].includes(ext)) return ['video', ICON.video];
+  if(['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'opus', 'wma'].includes(ext)) return ['audio', ICON.audio];
+  if(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif', 'heic', 'heif', 'ico', 'tif', 'tiff'].includes(ext)) return ['image', ICON.image];
+  if(['zip', 'tar', 'gz', 'tgz', '7z', 'rar', 'xz', 'bz2', 'deb', 'rpm', 'whl', 'apk', 'dmg', 'iso'].includes(ext)) return ['archive', ICON.archive];
   return ['doc', ICON.file];
 }
 
 function fileBadge(name, fid, extraCls){
-  const rawKind = fileIcon(name)[0];
-  const kind = isTextName(name) ? 'text' : rawKind;
+  const kindMap = {photo: 'image', video: 'video', audio: 'audio', text: 'text', document: 'doc', archive: 'archive', other: 'doc'};
+  const kind = kindMap[fileKind(name)] || fileIcon(name)[0];
   const svg = ({video: ICON.video, audio: ICON.audio, image: ICON.image, archive: ICON.archive, text: ICON.text, doc: ICON.file}[kind] || ICON.file);
   const cls = 'ficon ficon-' + kind + (extraCls ? ' ' + extraCls : '');
   const preview = fid ? filePreview(fid, name) : '';
@@ -118,6 +217,11 @@ function fileBadge(name, fid, extraCls){
       preview + '<span class="ficon-fallback">' + svg + '</span></button>';
   }
   return '<span class="' + cls + '" title="' + esc(name) + '">' + svg + '</span>';
+}
+
+function fileKindLabel(name){
+  const labels = {photo: 'Photo', video: 'Video', audio: 'Audio', text: 'Text', document: 'Document', archive: 'Archive'};
+  return labels[fileKind(name)] || '';
 }
 
 function fileExt(name){
@@ -287,7 +391,7 @@ function changed(key, val){
 
 function closeAllModals(){
   stopQrTimer();
-  ['settingsmodal', 'qrmodal', 'dlmodal', 'dirmodal'].forEach(id => {
+  ['settingsmodal', 'qrmodal', 'dlmodal', 'dirmodal', 'previewmodal', 'tagmodal'].forEach(id => {
     if($(id)) $(id).style.display = 'none';
   });
 }
@@ -410,31 +514,37 @@ function render(){
 
   $('mycount').textContent = (S.my_files.length + S.network_files.length) ? (S.my_files.length + S.network_files.length) + ' files' : '';
   pruneBulkSelection();
-  if(changed('myfiles', [S.my_files, S.network, [...bulkSelected.private], [...bulkSelected.public]])){
+  const fileViewKey = [S.my_files, S.network, [...bulkSelected.private], [...bulkSelected.public], [...bulkSelected.received], fileFilter.q, fileFilter.type, activeFileTab];
+  if(changed('myfiles', fileViewKey)){
     const users = S.network.filter(u => u.id !== S.me.user_id);
-    const pubFiles = S.my_files.filter(f => safeVis(f.visibility) !== 'private');
-    const privFiles = S.my_files.filter(f => safeVis(f.visibility) === 'private');
-    $('pubcount').textContent = String(pubFiles.length);
-    $('privcount').textContent = String(privFiles.length);
+    const allPubFiles = S.my_files.filter(f => safeVis(f.visibility) !== 'private');
+    const allPrivFiles = S.my_files.filter(f => safeVis(f.visibility) === 'private');
+    const pubFiles = allPubFiles.filter(matchesFileFilter);
+    const privFiles = allPrivFiles.filter(matchesFileFilter);
+    $('pubcount').textContent = String(allPubFiles.length);
+    $('privcount').textContent = String(allPrivFiles.length);
 
     const renderMyRow = (f, allowCopyDl, tab) => {
       const vis = safeVis(f.visibility);
       const sel = selectedUsers[f.id] || f.selected || [];
       const checked = (bulkSelected[tab] || new Set()).has(f.id);
-      const kind = fileIcon(f.name)[0];
+      const pinned = Boolean(f.pinned);
+      const tags = Array.isArray(f.tags) ? f.tags : [];
+      const kindLabel = fileKindLabel(f.name);
       const textItem = isTextName(f.name);
       const copyBtnHtml = textItem
         ? '<button class="tiny icon-btn" data-copytext="' + esc(f.id) + '" title="Copy text" aria-label="Copy text">' + ICON.copy + '</button>'
         : (allowCopyDl ? '<button class="tiny icon-btn" data-sharelink="' + esc(f.id) + '" title="Copy share link" aria-label="Copy share link">' + ICON.copy + '</button>' : '');
-      return '<div class="file-item' + (checked ? ' is-selected' : '') + '">' +
-        '<div class="row file-row" style="border:0;padding:0;flex-wrap:wrap">' +
+      return '<div class="file-item' + (pinned ? ' is-pinned' : '') + (checked ? ' is-selected' : '') + '">' +
+        '<div class="row file-row">' +
         '<label class="file-select" title="Select file"><input type="checkbox" data-pick="' + esc(f.id) + '" data-picktab="' + tab + '" ' + (checked ? 'checked' : '') + '></label>' +
         fileBadge(f.name, f.id) +
         '<div class="info file-info-main" data-preview-open="' + esc(f.id) + '" title="' + esc(f.name) + '">' +
           '<b class="file-name" title="' + esc(f.name) + '">' + esc(f.name) + '</b>' +
-          '<small>' + fmt(f.size) + ' · <span class="badge ' + vis + '">' + esc(vis) + '</span>' +
-          (kind === 'image' ? ' · <span class="file-kind">Photo</span>' : kind === 'video' ? ' · <span class="file-kind">Video</span>' : textItem ? ' · <span class="file-kind">Text</span>' : '') +
+          '<small class="file-meta">' + (pinned ? '<span class="badge pinned">Pinned</span>' : '') + '<span>' + fmt(f.size) + '</span><span class="badge ' + vis + '">' + esc(vis) + '</span>' +
+          (kindLabel ? '<span class="file-kind">' + esc(kindLabel) + '</span>' : '') +
           '</small>' +
+          renderFileTags(tags) +
         '</div>' +
         '<div class="row-actions">' +
         '<select class="vis-select" data-vis-sel="' + esc(f.id) + '" title="Change visibility">' +
@@ -442,6 +552,8 @@ function render(){
         '<option value="public"' + (vis === 'public' ? ' selected' : '') + '>Public</option>' +
         '<option value="selected"' + (vis === 'selected' ? ' selected' : '') + '>Selected</option>' +
         '</select>' +
+        '<button class="tiny icon-btn' + (pinned ? ' is-pinned' : '') + '" data-pin="' + esc(f.id) + '" title="' + (pinned ? 'Unpin file' : 'Pin file') + '" aria-label="Pin file">' + ICON.pin + '</button>' +
+        '<button class="tiny icon-btn' + (tags.length ? ' has-tags' : '') + '" data-tag="' + esc(f.id) + '" title="Manage tags" aria-label="Manage tags">' + ICON.tag + '</button>' +
         copyBtnHtml +
         '<button class="tiny icon-btn" data-dlone="' + esc(f.id) + '" title="Download" aria-label="Download">' + ICON.dl + '</button>' +
         '<button class="tiny icon-btn danger-icon" data-delfile="' + esc(f.id) + '" title="Remove" aria-label="Remove">' + ICON.trash + '</button>' +
@@ -452,44 +564,54 @@ function render(){
           '<small>Connect devices first</small>') + '</div>' : '') + '</div>';
     };
 
+    const noPub = allPubFiles.length ? 'No matching public files' : 'No public files — switch a private file to Public or Selected';
+    const noPriv = allPrivFiles.length ? 'No matching private files' : 'No private files yet — drop files above to get started';
     $('pubfiles').innerHTML = pubFiles.length
       ? pubFiles.map(f => renderMyRow(f, true, 'public')).join('')
-      : '<div class="empty">No public files — switch a private file to Public or Selected</div>';
+      : '<div class="empty">' + esc(noPub) + '</div>';
     $('privfiles').innerHTML = privFiles.length
       ? privFiles.map(f => renderMyRow(f, false, 'private')).join('')
-      : '<div class="empty">No private files yet — drop files above to get started</div>';
+      : '<div class="empty">' + esc(noPriv) + '</div>';
   }
 
   $('netfilecount').textContent = String((S.network_files||[]).length);
-  if(changed('netfiles', [S.network_files, [...bulkSelected.received]])){
-    $('netfiles').innerHTML = (S.network_files && S.network_files.length) ? S.network_files.map(f => {
+  if(changed('netfiles', [S.network_files, [...bulkSelected.received], fileFilter.q, fileFilter.type, activeFileTab])){
+    const netFiles = (S.network_files || []).filter(matchesFileFilter);
+    const netEmpty = (S.network_files && S.network_files.length) ? 'No matching received files' : 'No files shared with you yet';
+    $('netfiles').innerHTML = netFiles.length ? netFiles.map(f => {
       const vis = safeVis(f.visibility);
       const d = f.download;
       const pct = d && d.size ? Math.min(100, Math.round(d.done / d.size * 100)) : 0;
-      const err = d && d.status === 'failed' && d.error ? ' · <span style="color:var(--danger)">' + esc(d.error) + '</span>' : '';
+      const err = d && d.status === 'failed' && d.error ? '<span class="file-err">' + esc(d.error) + '</span>' : '';
       const checked = (bulkSelected.received || new Set()).has(f.id);
-      const kind = fileIcon(f.name)[0];
+      const pinned = Boolean(f.pinned);
+      const tags = Array.isArray(f.tags) ? f.tags : [];
+      const kindLabel = fileKindLabel(f.name);
       const textItem = isTextName(f.name);
       const copyBtnHtml = textItem
         ? '<button class="tiny icon-btn" data-copytext="' + esc(f.id) + '" title="Copy text" aria-label="Copy text">' + ICON.copy + '</button>'
         : '<button class="tiny icon-btn" data-copyurl="' + esc(f.id) + '" title="Copy link" aria-label="Copy link">' + ICON.copy + '</button>';
-      return '<div class="row file-row' + (checked ? ' is-selected' : '') + '" style="flex-wrap:wrap">' +
+      return '<div class="row file-row' + (pinned ? ' is-pinned' : '') + (checked ? ' is-selected' : '') + '">' +
         '<label class="file-select" title="Select file"><input type="checkbox" data-pick="' + esc(f.id) + '" data-picktab="received" ' + (checked ? 'checked' : '') + '></label>' +
         fileBadge(f.name, f.id) +
         '<div class="info file-info-main" data-preview-open="' + esc(f.id) + '" title="' + esc(f.name) + '">' +
           '<b class="file-name" title="' + esc(f.name) + '">' + esc(f.name) + '</b>' +
-          '<small>' + fmt(f.size) + ' · from ' + esc(f.owner_name) + ' · <span class="badge ' + vis + '">' + esc(vis) + '</span>' +
-          (kind === 'image' ? ' · <span class="file-kind">Photo</span>' : kind === 'video' ? ' · <span class="file-kind">Video</span>' : textItem ? ' · <span class="file-kind">Text</span>' : '') +
+          '<small class="file-meta">' + (pinned ? '<span class="badge pinned">Pinned</span>' : '') + '<span>' + fmt(f.size) + '</span><span>from ' + esc(f.owner_name) + '</span><span class="badge ' + vis + '">' + esc(vis) + '</span>' +
+          (kindLabel ? '<span class="file-kind">' + esc(kindLabel) + '</span>' : '') +
           err + '</small>' +
+          renderFileTags(tags) +
           (d && d.status === 'downloading' ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : '') +
         '</div>' +
         '<div class="row-actions">' +
+        '<button class="tiny icon-btn' + (pinned ? ' is-pinned' : '') + '" data-pin="' + esc(f.id) + '" title="' + (pinned ? 'Unpin file' : 'Pin file') + '" aria-label="Pin file">' + ICON.pin + '</button>' +
+        '<button class="tiny icon-btn' + (tags.length ? ' has-tags' : '') + '" data-tag="' + esc(f.id) + '" title="Manage tags" aria-label="Manage tags">' + ICON.tag + '</button>' +
         copyBtnHtml +
-        '<button class="icon-btn" data-dlone="' + esc(f.id) + '" ' + (d && d.status === 'downloading' ? 'disabled' : '') + ' title="Download" aria-label="Download">' + ICON.dl + '</button>' +
+        '<button class="tiny icon-btn" data-dlone="' + esc(f.id) + '" ' + (d && d.status === 'downloading' ? 'disabled' : '') + ' title="Download" aria-label="Download">' + ICON.dl + '</button>' +
         '<button class="tiny icon-btn danger-icon" data-hide="' + esc(f.id) + '" title="Remove" aria-label="Remove">' + ICON.trash + '</button>' +
         '</div></div>';
-    }).join('') : '<div class="empty">No files shared with you yet</div>';
+    }).join('') : '<div class="empty">' + esc(netEmpty) + '</div>';
   }
+  renderTagSuggestions();
   renderBulkBar();
 
   if(isHost && changed('downloads', S.downloads)){
@@ -543,7 +665,140 @@ function fileStreamUrl(fid){
   return location.origin + '/api/file/stream?id=' + encodeURIComponent(fid);
 }
 
+function applyTagSearch(tag, targetTab){
+  const target = '#' + String(tag || '').trim();
+  if(!target || target === '#') return;
+  if(targetTab && targetTab !== activeFileTab){
+    switchFileTab(targetTab);
+    fileFilter.q = target;
+  }else{
+    const cur = String(fileFilter.q || '').trim().toLowerCase();
+    fileFilter.q = cur === target.toLowerCase() ? '' : target;
+  }
+  if($('filefilterq')) $('filefilterq').value = fileFilter.q;
+  render();
+}
+function switchFileTab(tab){
+  activeFileTab = tab;
+  $('filetabs').querySelectorAll('button[data-ftab]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.ftab === activeFileTab);
+  });
+  $('tab-public').style.display = activeFileTab === 'public' ? '' : 'none';
+  $('tab-private').style.display = activeFileTab === 'private' ? '' : 'none';
+  $('tab-received').style.display = activeFileTab === 'received' ? '' : 'none';
+}
+async function toggleFilePin(fid){
+  const f = getFileById(fid);
+  if(!f) return;
+  const r = await api('/api/file/meta', {id: fid, pinned: !f.pinned});
+  if(r && r.ok){
+    toast(r.pinned ? 'Pinned to top' : 'Unpinned', true);
+    poll();
+  }else{
+    toast((r && r.error) || 'Could not update pin');
+  }
+}
+function renderTagModal(){
+  const listEl = $('tagmodallist');
+  if(listEl){
+    listEl.innerHTML = tagDraft.length
+      ? tagDraft.map((t, i) => '<span class="tag-pill">#' + esc(t) +
+          '<button type="button" class="tag-remove" data-tagrm="' + i + '" title="Remove tag" aria-label="Remove tag">×</button></span>').join('')
+      : '<span class="hint" style="margin:0">No tags yet — add one below.</span>';
+  }
+  const wrap = $('tagmodalsuggestwrap');
+  const sugEl = $('tagmodalsuggest');
+  const sugLabel = $('tagmodalsuggestlabel');
+  if(wrap && sugEl && S){
+    const existing = collectAllTags([...(S.my_files || []), ...(S.network_files || [])]);
+    const used = new Set(tagDraft.map(t => t.toLowerCase()));
+    const q = String(($('taginput') && $('taginput').value) || '').trim().replace(/^#+/, '').toLowerCase();
+    const avail = existing.filter(t => !used.has(t.key) && (!q || t.key.includes(q))).slice(0, 20);
+    if(avail.length){
+      wrap.style.display = '';
+      if(sugLabel) sugLabel.textContent = q ? 'Matching existing tags' : 'Existing tags';
+      sugEl.innerHTML = avail.map(t => '<button type="button" class="tag-chip" data-tagpick="' + esc(t.label) + '">+ #' + esc(t.label) + '</button>').join('');
+    }else{
+      wrap.style.display = 'none';
+      sugEl.innerHTML = '';
+    }
+  }
+}
+function addDraftTags(raw){
+  const parts = String(raw || '').split(',');
+  parts.forEach(part => {
+    const clean = part.replace(/\s+/g, ' ').trim().replace(/^#+/, '').trim().slice(0, 24);
+    if(!clean) return;
+    if(tagDraft.length >= 8) return;
+    if(tagDraft.some(t => t.toLowerCase() === clean.toLowerCase())) return;
+    tagDraft.push(clean);
+  });
+  renderTagModal();
+}
+function openTagModal(fid){
+  const f = getFileById(fid);
+  if(!f) return;
+  tagModalFid = fid;
+  tagDraft = Array.isArray(f.tags) ? f.tags.slice(0, 8) : [];
+  $('tagfileinfo').textContent = f.name || 'file';
+  $('taginput').value = '';
+  renderTagModal();
+  $('tagmodal').style.display = 'flex';
+  setTimeout(() => { if($('taginput')) $('taginput').focus(); }, 20);
+}
+bindModalClose('tagmodal', 'tagclose');
+if($('tagcancel')) $('tagcancel').onclick = () => { $('tagmodal').style.display = 'none'; };
+if($('taginput')){
+  $('taginput').addEventListener('input', () => renderTagModal());
+  $('taginput').addEventListener('keydown', e => {
+    if(e.key === 'Enter' || e.key === ','){
+      e.preventDefault();
+      addDraftTags($('taginput').value);
+      $('taginput').value = '';
+      renderTagModal();
+    }
+  });
+}
+if($('tagmodallist')) $('tagmodallist').onclick = e => {
+  const rm = e.target.closest('[data-tagrm]');
+  if(!rm) return;
+  const idx = Number(rm.dataset.tagrm);
+  if(idx >= 0 && idx < tagDraft.length){
+    tagDraft.splice(idx, 1);
+    renderTagModal();
+  }
+};
+if($('tagmodalsuggest')) $('tagmodalsuggest').onclick = e => {
+  const pick = e.target.closest('[data-tagpick]');
+  if(pick){
+    addDraftTags(pick.dataset.tagpick);
+    if($('taginput')){ $('taginput').value = ''; $('taginput').focus(); }
+    renderTagModal();
+  }
+};
+if($('tagsave')) $('tagsave').onclick = async () => {
+  if(!tagModalFid) return;
+  if($('taginput') && $('taginput').value.trim()){
+    addDraftTags($('taginput').value);
+    $('taginput').value = '';
+  }
+  const r = await api('/api/file/meta', {id: tagModalFid, tags: tagDraft});
+  if(r && r.ok){
+    $('tagmodal').style.display = 'none';
+    toast('Tags saved', true);
+    poll();
+  }else{
+    toast((r && r.error) || 'Could not save tags');
+  }
+};
+
 $('myfiles').onclick = async e => {
+  const filterTagBtn = e.target.closest('[data-filtertag]');
+  if(filterTagBtn){ applyTagSearch(filterTagBtn.dataset.filtertag); return; }
+  const pinBtn = e.target.closest('[data-pin]');
+  if(pinBtn){ await toggleFilePin(pinBtn.dataset.pin); return; }
+  const tagBtn = e.target.closest('[data-tag]');
+  if(tagBtn){ openTagModal(tagBtn.dataset.tag); return; }
   const previewBtn = e.target.closest('[data-preview]');
   if(previewBtn){ openFilePreview(previewBtn.dataset.preview); return; }
   const shareBtn = e.target.closest('[data-sharelink]');
@@ -604,6 +859,12 @@ $('myfiles').onchange = e => {
 };
 
 $('netfiles').onclick = async e => {
+  const filterTagBtn = e.target.closest('[data-filtertag]');
+  if(filterTagBtn){ applyTagSearch(filterTagBtn.dataset.filtertag); return; }
+  const pinBtn = e.target.closest('[data-pin]');
+  if(pinBtn){ await toggleFilePin(pinBtn.dataset.pin); return; }
+  const tagBtn = e.target.closest('[data-tag]');
+  if(tagBtn){ openTagModal(tagBtn.dataset.tag); return; }
   const previewBtn = e.target.closest('[data-preview]');
   if(previewBtn){ openFilePreview(previewBtn.dataset.preview); return; }
   const copyBtn = e.target.closest('[data-copyurl]');
@@ -658,45 +919,103 @@ $('downloads').onclick = e => {
   }
 };
 
+function triggerBrowserDownloads(ids){
+  ids.forEach(id => {
+    const f = getFileById(id);
+    const a = document.createElement('a');
+    a.href = fileStreamUrl(id);
+    a.download = f ? (isTextNoteItem(f.name) ? downloadNameForText(f.name) : f.name) : '';
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  });
+  toast(ids.length > 1 ? ('Started ' + ids.length + ' browser downloads') : 'Download started', true);
+}
+
 function openDownloadModal(ids, tab){
   const list = Array.isArray(ids) ? ids.filter(Boolean) : [ids];
   const valid = list.map(getFileById).filter(Boolean);
   if(!valid.length){ toast('No file selected'); return; }
   const isHost = S && S.me && S.me.role === 'host';
   const multi = valid.length > 1;
-  pendingDlId = valid[0].id; // legacy single-download action
+
+  // Remote browsers/phones: 1-click immediate download for single files.
+  if(!isHost && !multi){
+    triggerBrowserDownloads([valid[0].id]);
+    return;
+  }
+
+  pendingDlId = valid[0].id;
   bulkMode = {action:'download', ids: valid.map(f=>f.id), tab: tab || activeFileTab};
   const totalSize = valid.reduce((n,f)=>n + (Number(f.size)||0), 0);
+  if($('dltitle')) $('dltitle').textContent = multi ? ('Download ' + valid.length + ' files') : 'Download file';
   $('dlfileinfo').textContent = multi
-    ? (valid.length + ' files selected (' + fmt(totalSize) + ') — choose how to download')
-    : (valid[0].name + ' (' + fmt(valid[0].size) + ')' + (valid[0].owner_name ? ' from ' + valid[0].owner_name : ''));
-  $('dlfolder-field').style.display = isHost ? '' : 'none';
-  $('dlconfirm').style.display = isHost ? '' : 'none';
+    ? (valid.length + ' files selected · ' + fmt(totalSize))
+    : (valid[0].name + ' · ' + fmt(valid[0].size) + (valid[0].owner_name ? ' · from ' + valid[0].owner_name : ''));
+
+  if($('dlfolder-section')) $('dlfolder-section').style.display = isHost ? '' : 'none';
+  if($('dlfilename-field')) $('dlfilename-field').style.display = multi ? 'none' : '';
   $('dlfolder').value = (S && S.settings.downloads_dir) || '';
   const single = valid[0];
   $('dlfilename').value = multi ? nameForIds(bulkMode.ids) : (isTextNoteItem(single.name) ? downloadNameForText(single.name) : single.name);
-  $('dlfilename').disabled = multi;
-  $('dlfilename').style.opacity = multi ? '0.75' : '';
-  $('dlfilename').style.opacity = multi ? '0.75' : '';
-  // configure buttons
-  $('dlconfirm').textContent = multi ? 'Save individually to path' : 'Save to path';
-  $('dlbrowser').textContent = multi ? 'Download individually (default)' : 'Download in browser';
-  // zip option (create if missing)
-  let zipBtn = $('dlzip');
-  if(!zipBtn){
-    zipBtn = document.createElement('button');
-    zipBtn.id = 'dlzip';
-    zipBtn.className = 'ghost';
-    zipBtn.textContent = 'Download as ZIP folder';
-    $('dlbrowser').insertAdjacentElement('afterend', zipBtn);
+  $('dlconfirm').textContent = multi ? ('Save ' + valid.length + ' files to folder') : 'Save to folder';
+  if($('dlsavezip')) $('dlsavezip').style.display = (isHost && multi) ? '' : 'none';
+
+  const zipBtn = $('dlzip');
+  if(zipBtn){
+    zipBtn.style.display = multi ? '' : 'none';
+    zipBtn.className = (!isHost && multi) ? '' : 'ghost';
   }
-  zipBtn.style.display = multi ? '' : 'none';
-  zipBtn.textContent = 'Download as ZIP folder';
+  $('dlbrowser').textContent = multi ? 'Download separately' : 'Download in browser';
+  if($('dlbrowserhint')){
+    $('dlbrowserhint').textContent = multi
+      ? 'Downloads through your browser (to browser Downloads)'
+      : 'Saves through your browser’s default Downloads';
+  }
   $('dlmodal').style.display = 'flex';
 }
 
 bindModalClose('dlmodal', 'dlcancel');
-$('dlbrowse').onclick = () => openDirBrowser($('dlfolder').value, p => { $('dlfolder').value = p; });
+$('dlbrowse').onclick = () => openDirBrowser($('dlfolder').value, p => {
+  $('dlfolder').value = p;
+  saveDefaultDir(p);
+});
+async function runBulkSaveToFolder(asZip){
+  const mode = bulkMode && bulkMode.action === 'download' ? bulkMode : {ids:[pendingDlId]};
+  const ids = (mode.ids || []).filter(Boolean);
+  if(!ids.length) return;
+  const dir = $('dlfolder').value.trim();
+  const names = {};
+  ids.forEach(id => {
+    const f = getFileById(id);
+    if(f && isTextNoteItem(f.name)) names[id] = downloadNameForText(f.name);
+  });
+  const confirmBtn = $('dlconfirm');
+  const saveZipBtn = $('dlsavezip');
+  if(confirmBtn) confirmBtn.disabled = true;
+  if(saveZipBtn) saveZipBtn.disabled = true;
+  try{
+    const r = await api('/api/download/bulk', {
+      ids, dir, as_zip: !!asZip, zip_name: nameForIds(ids), names,
+    });
+    if(r && r.ok){
+      $('dlmodal').style.display = 'none';
+      const savedCount = Array.isArray(r.saved) ? r.saved.length : 0;
+      const failCount = Array.isArray(r.failed) ? r.failed.length : 0;
+      const msg = asZip
+        ? ('Saved ZIP to ' + (r.dir || dir || 'download folder'))
+        : ('Saved ' + savedCount + ' file(s) to ' + (r.dir || dir || 'download folder') + (failCount ? (', ' + failCount + ' failed') : ''));
+      toast(msg, failCount === 0);
+      poll();
+    }else{
+      toast((r && r.error) || 'Could not save files to folder');
+    }
+  }finally{
+    if(confirmBtn) confirmBtn.disabled = false;
+    if(saveZipBtn) saveZipBtn.disabled = false;
+  }
+}
 $('dlconfirm').onclick = async () => {
   const mode = bulkMode && bulkMode.action === 'download' ? bulkMode : {ids:[pendingDlId]};
   const ids = (mode.ids || []).filter(Boolean);
@@ -711,45 +1030,23 @@ $('dlconfirm').onclick = async () => {
     else toast(r.error || 'Could not start download');
     return;
   }
-  let ok = 0, fail = 0;
-  for(const id of ids){
-    const r = await api('/api/download', {id, dir});
-    if(r && r.ok) ok++; else fail++;
-  }
-  $('dlmodal').style.display = 'none';
-  toast((ok ? ('Saving ' + ok + ' file(s) to ' + (dir || 'download folder')) : 'No downloads started') + (fail ? (', ' + fail + ' failed') : ''), ok>0 && fail===0);
-  poll();
+  await runBulkSaveToFolder(false);
 };
+if($('dlsavezip')) $('dlsavezip').onclick = () => runBulkSaveToFolder(true);
 $('dlbrowser').onclick = () => {
   const mode = bulkMode && bulkMode.action === 'download' ? bulkMode : {ids:[pendingDlId]};
   const ids = (mode.ids || []).filter(Boolean);
   if(!ids.length) return;
   $('dlmodal').style.display = 'none';
-  // individual browser downloads (default for bulk)
-  ids.forEach((id, i) => {
-    setTimeout(() => {
-      const f = getFileById(id);
-      const a = document.createElement('a');
-      a.href = fileStreamUrl(id);
-      a.download = f ? (isTextNoteItem(f.name) ? downloadNameForText(f.name) : f.name) : '';
-      a.rel = 'noopener';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    }, i * 250);
-  });
-  toast(ids.length > 1 ? ('Started ' + ids.length + ' downloads') : 'Download started', true);
+  triggerBrowserDownloads(ids);
 };
-document.addEventListener('click', async (e) => {
-  const zipBtn = e.target.closest('#dlzip');
-  if(!zipBtn) return;
+if($('dlzip')) $('dlzip').onclick = () => {
   const mode = bulkMode && bulkMode.action === 'download' ? bulkMode : {ids:[pendingDlId]};
   const ids = (mode.ids || []).filter(Boolean);
   if(ids.length < 2){ toast('Select multiple files for ZIP'); return; }
   const name = nameForIds(ids);
   const url = '/api/files/archive?ids=' + encodeURIComponent(ids.join(',')) + '&name=' + encodeURIComponent(name);
   $('dlmodal').style.display = 'none';
-  // trigger browser download via navigation to GET endpoint
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
@@ -758,7 +1055,7 @@ document.addEventListener('click', async (e) => {
   a.click();
   a.remove();
   toast('Preparing ZIP download…', true);
-});
+};
 
 async function loadDir(path){
   const r = await api('/api/fs/list?path=' + encodeURIComponent(path || ''));
@@ -807,7 +1104,10 @@ function saveDefaultDir(path){
 }
 
 $('pickdldir').onclick = () => openDirBrowser(S.settings.downloads_dir, saveDefaultDir);
-$('browsedldir').onclick = () => openDirBrowser($('dldir').value || S.settings.downloads_dir, p => { $('dldir').value = p; dirEdited = true; });
+$('browsedldir').onclick = () => openDirBrowser($('dldir').value || S.settings.downloads_dir, p => {
+  $('dldir').value = p;
+  saveDefaultDir(p);
+});
 $('dldir').addEventListener('input', () => { dirEdited = true; });
 $('savedldir').onclick = () => saveDefaultDir($('dldir').value);
 
@@ -1079,6 +1379,30 @@ $('savepass').onclick = async () => {
   toast(p ? 'Passcode updated' : 'Passcode cleared', true);
   poll();
 };
+
+if($('autostarttoggle')){
+  $('autostarttoggle').onchange = async () => {
+    const toggle = $('autostarttoggle');
+    const enabled = !!toggle.checked;
+    toggle.disabled = true;
+    try{
+      const res = await api('/api/autostart', {enabled});
+      if(!res || !res.ok || (res._status && res._status >= 400)){
+        throw new Error((res && res.error) || 'Failed to update autostart');
+      }
+      const st = $('autostartstatus');
+      if(st){
+        st.textContent = (res.enabled ? 'Enabled' : 'Disabled') + (res.path ? ' · ' + res.path : '');
+      }
+      toast(res.enabled ? 'Auto-start enabled' : 'Auto-start disabled', true);
+    }catch(e){
+      toggle.checked = !enabled;
+      toast((e && e.message) ? e.message : 'Failed to update autostart');
+    }finally{
+      toggle.disabled = false;
+    }
+  };
+}
 $('chatsend').onclick = async () => {
   const t = $('chattext').value.trim();
   if(!t) return;
@@ -1163,19 +1487,45 @@ $('qrtabs').onclick = e => {
 };
 $('qrrefresh').onclick = () => loadQrTab(activeQrTab);
 bindModalClose('settingsmodal', 'settingsclose');
-$('settingsbtn').onclick = () => { $('settingsmodal').style.display = 'flex'; };
+$('settingsbtn').onclick = async () => {
+  $('settingsmodal').style.display = 'flex';
+  if(S && S.me && S.me.role === 'host'){
+    try{
+      const d = await api('/api/autostart/status');
+      const field = $('autostartfield');
+      if(field) field.style.display = d && d.supported ? '' : 'none';
+      const toggle = $('autostarttoggle');
+      if(toggle) toggle.checked = !!(d && d.enabled);
+      const st = $('autostartstatus');
+      if(st){
+        if(!d || !d.supported) st.textContent = 'Auto-start is not supported on this platform.';
+        else st.textContent = d.enabled ? ('Enabled' + (d.path ? ' · ' + d.path : '')) : 'Disabled';
+      }
+    }catch(_e){
+      const st = $('autostartstatus');
+      if(st) st.textContent = 'Could not read auto-start status.';
+    }
+  }
+};
 
 $('filetabs').onclick = e => {
   const b = e.target.closest('button[data-ftab]');
   if(!b) return;
-  activeFileTab = b.dataset.ftab;
-  $('filetabs').querySelectorAll('button[data-ftab]').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.ftab === activeFileTab);
-  });
-  $('tab-public').style.display = activeFileTab === 'public' ? '' : 'none';
-  $('tab-private').style.display = activeFileTab === 'private' ? '' : 'none';
-  $('tab-received').style.display = activeFileTab === 'received' ? '' : 'none';
-  renderBulkBar();
+  switchFileTab(b.dataset.ftab);
+  render();
+};
+
+if($('filefilterq')) $('filefilterq').oninput = e => { fileFilter.q = e.target.value || ''; render(); };
+if($('filefiltertype')) $('filefiltertype').onchange = e => { fileFilter.type = e.target.value || 'all'; render(); };
+if($('tagsuggestions')) $('tagsuggestions').onclick = e => {
+  const btn = e.target.closest('[data-suggesttag]');
+  if(btn) applyTagSearch(btn.dataset.suggesttag, btn.dataset.suggesttab || '');
+};
+if($('filefilterclear')) $('filefilterclear').onclick = () => {
+  fileFilter = {q: '', type: 'all'};
+  if($('filefilterq')) $('filefilterq').value = '';
+  if($('filefiltertype')) $('filefiltertype').value = 'all';
+  render();
 };
 
 $('selectall').onchange = () => {

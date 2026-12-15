@@ -47,7 +47,7 @@ _PYPROJECT_FALLBACK = (
 ).encode("utf-8")
 
 _CORE_MODULES = (
-    "__init__.py", "assets.py", "cli.py", "config.py", "crypto.py",
+    "__init__.py", "assets.py", "autostart.py", "cli.py", "config.py", "crypto.py",
     "downloader.py", "net.py", "packager.py", "portal.py", "qr.py", "server.py",
     "state.py", "transfer.py", "utils.py",
 )

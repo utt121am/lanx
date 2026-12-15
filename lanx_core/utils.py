@@ -7,6 +7,7 @@ import math
 import os
 import re
 import socket
+import uuid
 
 from .config import CHUNK_SIZE, ID_RE, MAX_PARALLEL_CHUNKS, SMALL_FILE_LIMIT
 
@@ -151,6 +152,30 @@ def valid_id(val):
     return isinstance(val, str) and bool(ID_RE.fullmatch(val))
 
 
+def normalize_tags(raw_tags, limit=8, max_len=24):
+    """Sanitize a list or comma-separated string of tags into unique clean strings."""
+    if isinstance(raw_tags, str):
+        items = raw_tags.split(",")
+    elif isinstance(raw_tags, (list, tuple)):
+        items = raw_tags
+    else:
+        return []
+    cleaned = []
+    seen = set()
+    for item in items:
+        tag = re.sub(r"\s+", " ", str(item or "").strip().lstrip("#")).strip()[:max_len]
+        if not tag:
+            continue
+        key = tag.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(tag)
+        if len(cleaned) >= limit:
+            break
+    return cleaned
+
+
 def file_sha256(path):
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
@@ -183,7 +208,7 @@ def load_json(path, default):
 
 def save_raw(path, raw_text, mode=0o600):
     """Atomically write *raw_text* to *path* with restrictive file permissions."""
-    temp = path + ".tmp"
+    temp = f"{path}.{uuid.uuid4().hex[:8]}.tmp"
     try:
         with open(temp, "w", encoding="utf-8") as handle:
             handle.write(raw_text)

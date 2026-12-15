@@ -14,7 +14,7 @@ import time
 from . import downloader
 from .config import INFO_TTL, MAX_NONCES, NONCE_RE, PEER_SIG_WINDOW, PEER_TIMEOUT, SHA256_RE
 from .crypto import auth_hash
-from .utils import get_lan_ip, load_json, save_raw, valid_id
+from .utils import get_lan_ip, load_json, normalize_tags, save_raw, valid_id
 
 
 class AppState:
@@ -53,6 +53,7 @@ class AppState:
         self.catalog = {}        # all known file id -> record
         self.deleted = {}        # file id -> deletion time, gossiped to the mesh
         self.hidden = {}         # user id -> set of file ids
+        self.local_meta = {}     # user id -> {file id -> {pinned, tags}}
         self.clients = {}        # QR-paired browser users
         self.downloads = []
         self.download_jobs = {}
@@ -62,12 +63,15 @@ class AppState:
         self.chat = []
 
         self.lock = threading.RLock()
+        self._save_lock = threading.Lock()
+        self._dl_file_lock = threading.Lock()
+        self._has_saved_downloads_dir = False
         self._load()
         if name is not None:
             self.name = name
         if passcode is not None:
             self.auth = auth_hash(passcode)
-        if downloads_dir is not None:
+        if downloads_dir is not None and not self._has_saved_downloads_dir:
             self.downloads_dir = os.path.abspath(downloads_dir)
             os.makedirs(self.downloads_dir, exist_ok=True)
         # LAN-only runtime (WAN options intentionally not exposed in CLI/UI).
@@ -95,6 +99,7 @@ class AppState:
         if saved.get("downloads_dir"):
             self.downloads_dir = os.path.abspath(saved["downloads_dir"])
             os.makedirs(self.downloads_dir, exist_ok=True)
+            self._has_saved_downloads_dir = True
         if saved.get("network_mode") in ("lan", "wan"):
             self.network_mode = saved["network_mode"]
         if saved.get("public_host"):
@@ -114,31 +119,45 @@ class AppState:
         self.catalog = {k: v for k, v in saved.get("catalog", {}).items() if v}
         self.deleted = saved.get("deleted", {})
         self.hidden = {k: set(v) for k, v in saved.get("hidden", {}).items()}
+        self.local_meta = {
+            uid: {
+                fid: {
+                    **({"pinned": bool(meta["pinned"])} if "pinned" in meta else {}),
+                    **({"tags": normalize_tags(meta["tags"])} if "tags" in meta else {}),
+                }
+                for fid, meta in per_user.items()
+                if valid_id(fid) and isinstance(meta, dict)
+            }
+            for uid, per_user in saved.get("local_meta", {}).items()
+            if isinstance(per_user, dict)
+        }
         self.clients = saved.get("clients", {})
         self.downloads = saved.get("downloads", [])
         self.chat = saved.get("chat", [])[-100:]
 
     def save(self):
-        with self.lock:
-            payload = json.dumps({
-                "name": self.name, "auth": self.auth,
-                "device_id": self.device_id,
-                "session_key": self.session_key,
-                "admin_secret": self.admin_secret,
-                "downloads_dir": self.downloads_dir,
-                "network_mode": self.network_mode,
-                "public_host": self.public_host,
-                "wan_profile": self.wan_profile,
-                "connections": sorted(self.connections),
-                "peer_keys": self.peer_keys,
-                "known": self.known, "adj": self.adj,
-                "files": self.files, "catalog": self.catalog,
-                "deleted": self.deleted,
-                "hidden": {k: sorted(v) for k, v in self.hidden.items()},
-                "clients": self.clients, "downloads": self.downloads,
-                "chat": self.chat[-100:],
-            })
-        save_raw(self.state_path, payload)
+        with self._save_lock:
+            with self.lock:
+                payload = json.dumps({
+                    "name": self.name, "auth": self.auth,
+                    "device_id": self.device_id,
+                    "session_key": self.session_key,
+                    "admin_secret": self.admin_secret,
+                    "downloads_dir": self.downloads_dir,
+                    "network_mode": self.network_mode,
+                    "public_host": self.public_host,
+                    "wan_profile": self.wan_profile,
+                    "connections": sorted(self.connections),
+                    "peer_keys": self.peer_keys,
+                    "known": self.known, "adj": self.adj,
+                    "files": self.files, "catalog": self.catalog,
+                    "deleted": self.deleted,
+                    "hidden": {k: sorted(v) for k, v in self.hidden.items()},
+                    "local_meta": self.local_meta,
+                    "clients": self.clients, "downloads": self.downloads,
+                    "chat": self.chat[-100:],
+                })
+            save_raw(self.state_path, payload)
 
     def set_auth(self, new_auth_hex):
         self.auth = new_auth_hex
@@ -236,6 +255,8 @@ class AppState:
         rec = {k: v for k, v in record.items() if k not in ("path", "local", "seen", "share_token")}
         rec["id"] = fid
         rec["host"] = host or self.device_id
+        rec["pinned"] = bool(record.get("pinned"))
+        rec["tags"] = normalize_tags(record.get("tags", []))
         return rec
 
     # -- UI snapshot -------------------------------------------------------- #
@@ -280,22 +301,29 @@ class AppState:
             for fid, rec in self.files.items():
                 if rec.get("owner") != uid:
                     continue
-                entry = self.public_record(fid, rec)
+                entry = self.public_record(fid, rec, rec.get("host"))
                 entry["selected"] = rec.get("selected", [])
                 my_files.append(entry)
-            my_files.sort(key=lambda f: f.get("created", 0), reverse=True)
+            my_files.sort(key=lambda f: (bool(f.get("pinned")), f.get("created", 0)), reverse=True)
 
             hidden_ids = self.hidden.get(uid, set())
+            user_meta = self.local_meta.get(uid, {})
             network_files = []
             for fid, rec in self.catalog.items():
                 if fid in hidden_ids or not self.visible(rec, uid):
                     continue
                 if rec.get("host") == self.device_id and rec.get("owner") == uid:
                     continue
-                entry = self.public_record(fid, rec)
+                entry = self.public_record(fid, rec, rec.get("host"))
+                override = user_meta.get(fid)
+                if isinstance(override, dict):
+                    if "pinned" in override:
+                        entry["pinned"] = bool(override["pinned"])
+                    if "tags" in override:
+                        entry["tags"] = normalize_tags(override["tags"])
                 entry["download"] = dict(self.download_jobs.get(fid, {})) if is_host else {}
                 network_files.append(entry)
-            network_files.sort(key=lambda f: f.get("created", 0), reverse=True)
+            network_files.sort(key=lambda f: (bool(f.get("pinned")), f.get("created", 0)), reverse=True)
 
             chat = []
             for msg in self.chat[-100:]:

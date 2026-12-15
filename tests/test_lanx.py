@@ -14,9 +14,10 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import zipfile
 
-from lanx_core import downloader
+from lanx_core import autostart, downloader
 from lanx_core.config import DEFAULT_PORTAL_PORT
 from lanx_core.crypto import sign_discovery, signed_headers
 from lanx_core.packager import PortalPackager
@@ -25,7 +26,7 @@ from lanx_core.qr import qr_matrix, qr_svg
 from lanx_core.server import LanXHandler, LanXServer
 from lanx_core.state import AppState
 from lanx_core.transfer import download_file
-from lanx_core.utils import chunk_plan, chunk_slice, file_sha256, is_path_within, safe_filename, valid_host_header
+from lanx_core.utils import chunk_plan, chunk_slice, file_sha256, is_path_within, normalize_tags, safe_filename, valid_host_header
 
 
 def start_test_node(tmpdir, name, passcode="test-secret-123"):
@@ -67,6 +68,8 @@ class TestLanXHelpers(unittest.TestCase):
     def test_safe_filename_and_chunk_plan(self):
         self.assertEqual(safe_filename("../../etc/passwd"), "passwd")
         self.assertEqual(safe_filename(".."), "unnamed")
+        self.assertEqual(normalize_tags(["#Work", "work", "  invoice  ", "", "a" * 30]), ["Work", "invoice", "a" * 24])
+        self.assertEqual(normalize_tags("#photo, video, Photo"), ["photo", "video"])
         self.assertEqual(chunk_plan(500), (1, 500))
         total, length = chunk_plan(2_000_000)
         self.assertEqual(total, 6)
@@ -262,6 +265,8 @@ class TestLanXSecurityAndMesh(unittest.TestCase):
         self.assertTrue(os.path.isfile(saved_file))
         self.assertEqual(file_sha256(saved_file), expected_sha)
         self.assertEqual(self.state_b.download_jobs[fid]["status"], "done")
+        self.assertEqual(len(self.state_b.downloads), 1)
+        self.assertEqual(len(self.state_b.files), 0)
 
         outside_file = os.path.join(self.tmpdir, "outside.txt")
         with open(outside_file, "w", encoding="utf-8") as handle:
@@ -278,6 +283,59 @@ class TestLanXSecurityAndMesh(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertFalse(os.path.exists(saved_file))
 
+    def test_bulk_download_to_dir_and_zip(self):
+        st, _, r1 = http_req(self.state_a.port, "POST", "/api/upload?name=dup.txt", b"one")
+        self.assertEqual(st, 200)
+        fid1 = json.loads(r1)["id"]
+        st, _, r2 = http_req(self.state_a.port, "POST", "/api/upload?name=dup.txt", b"two")
+        self.assertEqual(st, 200)
+        fid2 = json.loads(r2)["id"]
+        st, _, r3 = http_req(self.state_a.port, "POST", "/api/upload?name=note", b"text note")
+        self.assertEqual(st, 200)
+        fid3 = json.loads(r3)["id"]
+
+        bulk_dir = os.path.join(self.tmpdir, "bulk_saved")
+        st, _, res_raw = http_req(self.state_a.port, "POST", "/api/download/bulk", {
+            "ids": [fid1, fid2, fid3],
+            "dir": bulk_dir,
+            "as_zip": False,
+            "names": {fid3: "note.txt"},
+        })
+        self.assertEqual(st, 200)
+        res = json.loads(res_raw)
+        self.assertTrue(res["ok"])
+        self.assertEqual(len(res["saved"]), 3)
+        self.assertEqual(res["failed"], [])
+        saved_names = sorted(os.listdir(bulk_dir))
+        self.assertEqual(saved_names, ["dup.txt", "dup_1.txt", "note.txt"])
+        self.assertEqual(len(self.state_a.files), 3)  # Not duplicated back into Private
+
+        # Also test saving a bulk ZIP directly into bulk_dir and streaming /api/files/archive
+        st, _, zip_raw = http_req(self.state_a.port, "POST", "/api/download/bulk", {
+            "ids": [fid1, fid2, fid3],
+            "dir": bulk_dir,
+            "as_zip": True,
+            "zip_name": "bundle.zip",
+        })
+        self.assertEqual(st, 200)
+        zip_res = json.loads(zip_raw)
+        self.assertTrue(zip_res["ok"])
+        zip_path = os.path.join(bulk_dir, "bundle.zip")
+        self.assertTrue(os.path.isfile(zip_path))
+        with zipfile.ZipFile(zip_path) as zf:
+            self.assertEqual(sorted(zf.namelist()), ["dup.txt", "dup_2.txt", "note.txt"])
+
+        st, hdrs, archive_bytes = http_req(self.state_a.port, "GET", f"/api/files/archive?ids={fid1},{fid3}")
+        self.assertEqual(st, 200)
+        self.assertIn("application/zip", hdrs.get("Content-Type", ""))
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as zf:
+            self.assertEqual(sorted(zf.namelist()), ["dup.txt", "note.txt"])
+
+        # Chosen download folder is remembered and survives AppState reload even with --downloads=data_dir
+        self.assertEqual(self.state_a.downloads_dir, os.path.abspath(bulk_dir))
+        reloaded = AppState(data_dir=self.state_a.data_dir, downloads_dir=self.state_a.data_dir)
+        self.assertEqual(reloaded.downloads_dir, os.path.abspath(bulk_dir))
+
     def test_discovery_hmac(self):
         ts = "%.3f" % time.time()
         nonce = secrets.token_hex(12)
@@ -288,6 +346,61 @@ class TestLanXSecurityAndMesh(unittest.TestCase):
             self.state_b.auth_bytes(), self.state_a.device_id, self.state_a.name, self.state_a.port, ts, nonce
         )
         self.assertTrue(hmac.compare_digest(sig, expected))
+
+    def test_file_pin_tags_and_gossip(self):
+        pair_key_ab = self._connect_a_to_b()
+        st, _, r1 = http_req(self.state_a.port, "POST", "/api/upload?name=first.txt", b"first")
+        self.assertEqual(st, 200)
+        fid1 = json.loads(r1)["id"]
+        st, _, r2 = http_req(self.state_a.port, "POST", "/api/upload?name=second.txt", b"second")
+        self.assertEqual(st, 200)
+        fid2 = json.loads(r2)["id"]
+
+        # Make first.txt public, pinned, and tagged; second.txt stays unpinned.
+        st, _, _ = http_req(self.state_a.port, "POST", "/api/file/visibility", {"id": fid1, "visibility": "public"})
+        self.assertEqual(st, 200)
+        st, _, meta_resp = http_req(self.state_a.port, "POST", "/api/file/meta", {
+            "id": fid1, "pinned": True, "tags": ["#receipt", "Work", "work", ""],
+        })
+        self.assertEqual(st, 200)
+        meta_json = json.loads(meta_resp)
+        self.assertTrue(meta_json["pinned"])
+        self.assertEqual(meta_json["tags"], ["receipt", "Work"])
+
+        snap_a = self.state_a.snapshot(self.state_a.device_id, "host")
+        self.assertEqual(snap_a["my_files"][0]["id"], fid1)
+        self.assertTrue(snap_a["my_files"][0]["pinned"])
+        self.assertEqual(snap_a["my_files"][0]["tags"], ["receipt", "Work"])
+
+        # Gossip to node B propagates pinned + tags.
+        with self.state_a.lock:
+            g_payload = {
+                "from": self.state_a.device_id, "name": self.state_a.name, "port": self.state_a.port,
+                "neighbors": sorted(self.state_a.connections), "members": {}, "deleted": {},
+                "files": {fid1: self.state_a.public_record(fid1, self.state_a.files[fid1])},
+            }
+        raw_gp = json.dumps(g_payload).encode("utf-8")
+        st, _, _ = http_req(
+            self.state_b.port, "POST", "/gossip", raw_gp,
+            headers=signed_headers(pair_key_ab, self.state_a.device_id, "POST", "/gossip", raw_gp),
+        )
+        self.assertEqual(st, 200)
+        snap_b = self.state_b.snapshot(self.state_b.device_id, "host")
+        self.assertEqual(snap_b["network_files"][0]["id"], fid1)
+        self.assertTrue(snap_b["network_files"][0]["pinned"])
+        self.assertEqual(snap_b["network_files"][0]["tags"], ["receipt", "Work"])
+
+        # Receiver can also override pin/tags locally on visible received files; non-visible rejected.
+        st, _, _ = http_req(self.state_b.port, "POST", "/api/file/meta", {
+            "id": fid1, "pinned": False, "tags": ["archived"],
+        })
+        self.assertEqual(st, 200)
+        snap_b2 = self.state_b.snapshot(self.state_b.device_id, "host")
+        self.assertFalse(snap_b2["network_files"][0]["pinned"])
+        self.assertEqual(snap_b2["network_files"][0]["tags"], ["archived"])
+
+        st, _, _ = http_req(self.state_b.port, "POST", "/api/file/meta", {"id": fid2, "pinned": True})
+        self.assertEqual(st, 403)
 
 
 class TestPortalAndPackaging(unittest.TestCase):
@@ -500,6 +613,42 @@ class TestLinkDownloader(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
+
+
+class TestAutostart(unittest.TestCase):
+    def test_autostart_toggle_and_routes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            xdg_dir = os.path.join(tmpdir, "xdg")
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": xdg_dir}):
+                state, server = start_test_node(tmpdir, "autoNode")
+                try:
+                    st, _, body = http_req(state.port, "GET", "/api/autostart/status")
+                    self.assertEqual(st, 200)
+                    data = json.loads(body)
+                    self.assertTrue(data["ok"])
+                    self.assertTrue(data["supported"])
+                    self.assertFalse(data["enabled"])
+
+                    st, _, body = http_req(state.port, "POST", "/api/autostart", {"enabled": True})
+                    self.assertEqual(st, 200)
+                    res = json.loads(body)
+                    self.assertTrue(res["ok"])
+                    self.assertTrue(res["enabled"])
+                    self.assertTrue(os.path.isfile(res["path"]))
+                    self.assertTrue(autostart.is_enabled())
+
+                    st, _, body = http_req(state.port, "GET", "/api/autostart/status")
+                    self.assertEqual(st, 200)
+                    self.assertTrue(json.loads(body)["enabled"])
+
+                    st, _, body = http_req(state.port, "POST", "/api/autostart", {"enabled": False})
+                    self.assertEqual(st, 200)
+                    self.assertFalse(json.loads(body)["enabled"])
+                    self.assertFalse(os.path.exists(res["path"]))
+                    self.assertFalse(autostart.is_enabled())
+                finally:
+                    server.shutdown()
+                    server.server_close()
 
 
 if __name__ == "__main__":

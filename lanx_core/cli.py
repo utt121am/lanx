@@ -8,6 +8,7 @@ import sys
 import threading
 import webbrowser
 
+from . import autostart
 from .config import (
     DEFAULT_DISCOVERY_PORT,
     DEFAULT_HTTP_PORT,
@@ -37,6 +38,8 @@ def parse_args(argv=None):
                         help="Folder for the library and downloads (default: ./received or ~/LanX)")
     parser.add_argument("--passcode", default=None, help="Shared network passcode")
     parser.add_argument("--no-browser", action="store_true", help="Don't open a browser tab")
+    parser.add_argument("--autostart", choices=("on", "off"), default=None,
+                        help="Enable or disable starting LanX automatically at login")
     parser.add_argument("--verbose", action="store_true", help="Log HTTP requests")
     return parser.parse_args(argv)
 
@@ -66,6 +69,7 @@ def main(argv=None):
         wan_profile="private_p2p",
     )
     state.discovery_port = args.discovery_port
+    state.no_portal = args.no_portal
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -106,6 +110,12 @@ def main(argv=None):
         )
         state.portal_port = portal_port
 
+    if args.autostart is not None:
+        try:
+            autostart.set_enabled(args.autostart == "on", state)
+        except OSError as exc:
+            print("Could not update autostart: %s" % exc, file=sys.stderr)
+
     url = "http://127.0.0.1:%d" % state.port
     lan_url = "http://%s:%d/" % (state.ip, state.port)
     has_pass = not hmac.compare_digest(state.auth, auth_hash(""))
@@ -120,6 +130,7 @@ def main(argv=None):
           (state.name, state.ip, "set" if has_pass else "(none)"))
     print("  Library folder:    %s" % state.library_dir)
     print("  Downloads folder:  %s" % state.downloads_dir)
+    print("  Auto-start:        %s" % ("enabled" if autostart.is_enabled() else "disabled"))
     print("  Press Ctrl+C to stop")
     print("  " + "=" * 58 + "\n")
 

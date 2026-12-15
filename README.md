@@ -10,17 +10,19 @@ Run LanX on your computers, connect devices over the LAN (or pair a phone by sca
 
 - **Zero external dependencies** — built entirely with the Python 3 standard library (`lanx.py`, `lanx_core/`).
 - **Dedicated OS Download Portal (Port `4444`)** — open `http://<lan-ip>:4444` from any device on the network to auto-detect its OS and download ready-to-use installers/bundles for **Windows**, **Linux** (`.deb`, `lanx.pyz` executable, `.tar.gz`, `.sh`), **macOS** (`.zip`, `.sh`), **Android** (`lanx-android.apk` + Termux), and **Python** (`.whl`, `.pyz`, `.zip`) without exposing your private host UI.
-- **Public, Private & Received File Sections** — uploaded files start in **Private**; switch files to **Public** or **Selected** to share. Includes multi-select with **Select all / Unselect all**, bulk **Make public / Make private / Delete / Remove**, and bulk download options.
-- **Better file previews** — photo/video thumbnails in lists, click-to-preview modal for images/videos/audio/text, and clearer video/audio/text icons with filename hover tooltip.
+- **Public, Private & Received File Sections** — uploaded files start in **Private**; switch files to **Public** or **Selected** to share. Includes multi-select with **Select all / Unselect all**, bulk **Make public / Make private / Download / Delete / Remove**, and a search & type-filter bar (**Photos, Videos, Documents, Text, Audio, Archives, Other**).
+- **File Pinning & Searchable Tags** — pin important files to the top of any list and organize files with up to 8 `#tags` (synced across connected peers for owned files, with local overrides supported on received files). Clickable tag suggestions update live as you type in the search bar or tag modal.
+- **Better file previews** — photo/video thumbnails in lists, click-to-preview modal for images/videos/audio/text, and clearer video/audio/text icons with filename tooltips.
 - **Text notes that feel like text** — pasted/attached text is saved as a text item (not a `.txt` filename in the UI), copy copies the actual text content, and downloads export as `.txt` (ZIP export also normalizes text notes to `.txt`).
 - **Automatic LAN discovery** — devices on the same network discover each other automatically via UDP broadcast and multicast (`239.255.42.99:45231`).
 - **Connected mesh & visibility control** — upload files into **My library** as `private`, `public`, or shared with `selected` users.
-- **Custom download path & folder browser** — choose a custom destination folder and filename before saving any file, browse/create folders directly from the web UI, set a default download folder in **Settings**, or stream directly in the browser (ideal for phones). Bulk downloads support **individual downloads (default)** or **Download as ZIP folder**.
+- **Streamlined download & persistent save folder** — save single or multiple files directly to any chosen folder on the host computer (**Save to folder** / **Save as ZIP to folder**), or download via browser (**Download in browser** / **Download as ZIP** / **Download separately**; 1-click immediate download on phones/remote browsers). Any folder you select is automatically remembered across downloads and restarts, and saved downloads no longer duplicate back into **Private**.
+- **Start with machine (login autostart)** — toggle **Start with machine** in **Settings** or pass `--autostart on|off` to automatically start LanX on login (Linux XDG `.desktop`, macOS `LaunchAgents`, Windows `Startup`).
 - **Parallel chunked transfers & SHA-256 verification** — files larger than 1 MB are transferred in up to 6 parallel 256 KB chunks and checksum-verified with SHA-256 before being finalized.
 - **Built-in QR code phone pairing** — generate an SVG QR code (Versions 1–15, ECC Level L) so phones on the same Wi-Fi can join from their browser with one scan.
 - **Network chat** — real-time messaging across connected peers.
 - **Swappable UI: LAN P2P ↔ Link Downloader** — switch modes from the header, paste a social-media or direct media link, and save it as **MP3 / MP4 / MKV** into your Downloads folder. Uses optional `yt-dlp` + `ffmpeg`; the core stays zero-dependency.
-- **LAN/WAN modes** — LAN auto-discovery (UDP), WAN Private P2P (manual/Tailscale/VPN), or WAN Public URL (token link via Cloudflare Tunnel/reverse proxy).
+- **Peer sharing & token links** — LAN auto-discovery (UDP), manual peer bootstrap (`POST /api/peer/add`), and token-gated public file links (`/public/file?...token=...`, optionally behind a reverse proxy or VPN).
 - **No login required** — download, run, and use the UI directly (no admin unlock step).
 - **Optional passcode isolation** — devices using a different passcode cannot complete peer handshake/access passcode-protected peer sharing.
 - **Persistent state** — device ID, connections, library metadata, download history, and settings are saved atomically in `.lanx_state.json`.
@@ -66,9 +68,10 @@ You will see output similar to:
   Local UI:          http://127.0.0.1:8321
   Network URL:       http://192.168.1.12:8321/
   OS Download Portal: http://192.168.1.12:4444  (fixed LAN download port)
-  Device: my-laptop   Mode: LAN   IP: 192.168.1.12   Passcode: (none)
+  Device: my-laptop   IP: 192.168.1.12   Passcode: (none)
   Library folder:    /path/to/LanX/received/library
   Downloads folder:  /path/to/LanX/received
+  Auto-start:        disabled
   Press Ctrl+C to stop
   ==========================================================
 ```
@@ -80,36 +83,35 @@ Share the **OS Download Portal** URL (`http://<lan-ip>:4444`) with other compute
 ## How to Use
 
 ### 1. Connect devices
-- **LAN (same Wi-Fi)**: Start LanX (`--mode lan`, default). Nearby devices appear under **Devices**. Click **Connect**, then **Accept** on the other device.
-- **WAN Private P2P (Tailscale/VPN)**: Start with `--mode wan --wan-profile private_p2p` on both devices, add the other device's VPN IP/host (`ip:port`), then **Connect**.
+- **LAN (same Wi-Fi)**: Start LanX (`python3 lanx.py`). Nearby devices appear under **Devices**. Click **Connect**, then **Accept** on the other device.
 - **Phone on same network**: Click **QR connect** and scan the QR code (or open the shown Network URL).
 
-### 2. Share files
+### 2. Share, organize, pin & tag files
 1. Drag and drop files onto **Upload files** (or click **Choose files** / **Choose folder**); live upload progress, speed, and cancel controls appear while uploading.
 2. Use **Add text** / paste to save a text note as a text item (copy copies the text content; download exports as `.txt`).
 3. File tabs are ordered **Private → Public → Received** (Private opens first). Uploaded files start in **Private**.
-4. Select files with checkboxes (or **Select all**) to bulk **Make public / Make private / Download / Delete or Remove**.
-5. Files shared by other devices appear under **Received**. Chat shows your messages on the right and others on the left.
+4. Use the **search bar** (by filename, sender, or `#tag`), **file type filter** (`Photos`, `Videos`, `Documents`, `Text`, `Audio`, `Archives`, `Other`), and clickable **tag suggestions** to find files quickly.
+5. Use the **Pin** and **Tag** buttons on any row to pin files to the top or manage up to 8 `#tags` (with live search over existing tags).
+6. Select files with checkboxes (or **Select all**) to bulk **Make public / Make private / Download / Delete or Remove**.
+7. Files shared by other devices appear under **Received**. Chat shows your messages on the right and others on the left.
 
-### 3. Download to a chosen path
-1. Click **Download** on any file (or select multiple files and use **Download** in the bulk bar).
-2. In the **Save file** dialog choose folder/name.
-3. For multiple files: use **Download individually (default)**, **Download as ZIP folder**, or (host) **Save individually to path**.
-4. For a single file: use **Save to path** or **Download in browser**. Set default download folder in **Settings**.
+### 3. Download to a chosen folder
+1. Click **Download** on any file (or select multiple files and use **Download** in the bulk bar). On phones/remote browsers, single files start downloading immediately in 1 click.
+2. On the host computer, **Save to folder on this computer** saves files directly to your chosen folder (`Save to folder`, `Save N files to folder`, or `Save as ZIP to folder`). Any folder you choose is automatically remembered across downloads and restarts.
+3. **Download in browser** starts a standard browser download (`Download in browser`, `Download as ZIP`, or `Download separately`).
 
-### 4. WAN Public URL (no LanX install needed for recipient)
-1. Run:
-   ```bash
-   python3 lanx.py --mode wan --wan-profile public_url --public-host your-domain.trycloudflare.com --passcode "strong-secret"
-   ```
-2. Point Cloudflare Tunnel/reverse proxy to `http://127.0.0.1:8321` (HTTPS recommended).
-3. In UI set file to **Public** and click **Copy link**. Share the generated `/public/file?...token=...` link.
+### 4. Start automatically on machine login
+Enable **Start with machine** in **Settings**, or pass `--autostart on` when launching LanX (`--autostart off` removes it):
+```bash
+python3 lanx.py --autostart on
+```
 
-### 5. Optional passcode
+### 5. Optional passcode & public share links
 Set the same passcode on devices that should connect as peers:
 ```bash
 python3 lanx.py --passcode my-secret-code
 ```
+To share a file via direct URL, set its visibility to **Public** (or **Selected**) and click **Copy share link** to copy its token-gated `/public/file?...token=...` URL (use HTTPS/TLS via reverse proxy or VPN if exposed outside your LAN).
 No login/unlock is required to use the local UI.
 
 ### 6. Link Downloader mode (social-media link → MP3 / MP4 / MKV)
@@ -132,9 +134,10 @@ Notes: only public `http(s)` links are accepted — private/loopback/LAN address
 | `--portal-port PORT` | `4444` | Dedicated public LAN OS download portal port |
 | `--no-portal` | `false` | Disable the dedicated LAN OS download portal |
 | `--discovery-port PORT` | `45231` | UDP discovery port (must match across all devices) |
-| `--downloads DIR` | `./received` or `~/LanX` | Base folder for `library/`, `.lanx_state.json`, and default downloads |
+| `--downloads DIR` | `./received` or `~/LanX` | Base folder for `library/`, `.lanx_state.json`, and initial default downloads |
 | `--passcode CODE` | `""` | Shared network passcode |
 | `--no-browser` | `false` | Do not open a browser tab automatically on startup |
+| `--autostart {on,off}` | `none` | Enable or disable starting LanX automatically at login |
 | `--verbose` | `false` | Log HTTP requests to stderr |
 
 ---
@@ -159,19 +162,20 @@ LanX/
 ├── pyproject.toml       PEP 621 package metadata for pip / pipx installation
 ├── lanx_core/
 │   ├── __init__.py      Package exports
+│   ├── assets.py        Cached static UI asset loader
+│   ├── autostart.py     Cross-platform login autostart helpers (Linux/macOS/Windows)
+│   ├── cli.py           Argument parsing and startup
 │   ├── config.py        Constants, validation patterns, DH parameters
 │   ├── crypto.py        PBKDF2 key derivation, DH key exchange, HMAC signing
 │   ├── downloader.py    Optional yt-dlp/ffmpeg link downloader (mp3/mp4/mkv)
-│   ├── utils.py         Network, filesystem, chunking, and atomic JSON helpers
-│   ├── state.py         AppState persistence, sessions, visibility, nonces
 │   ├── net.py           HTTP client helpers, discovery, gossip, janitor threads
-│   ├── transfer.py      Parallel chunked downloader and chat broadcaster
-│   ├── server.py        HTTP/1.1 server and route-dispatched API handlers
 │   ├── packager.py      Pure-Python OS bundle/installer builder (.deb, .whl, .zip, .sh, .ps1)
 │   ├── portal.py        Dedicated LAN OS download portal HTTP server (port 4444)
-│   ├── assets.py        Cached static UI asset loader
 │   ├── qr.py            Dependency-free QR SVG generator (Byte, ECC L, v1–v15)
-│   ├── cli.py           Argument parsing and startup
+│   ├── server.py        HTTP/1.1 server and route-dispatched API handlers
+│   ├── state.py         AppState persistence, sessions, visibility, nonces
+│   ├── transfer.py      Parallel chunked downloader, bulk saver/ZIP, chat broadcaster
+│   ├── utils.py         Network, filesystem, chunking, tag, and atomic JSON helpers
 │   └── ui/
 │       ├── index.html   Main web UI markup
 │       ├── style.css    Dark/light theme styles (shared by main UI and portal)

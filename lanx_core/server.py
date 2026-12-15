@@ -12,11 +12,10 @@ import tempfile
 import threading
 import time
 import uuid
-import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import downloader
+from . import autostart, downloader
 from .assets import get_ui_asset
 from .config import (
     CHUNK_SIZE,
@@ -33,13 +32,14 @@ from .config import (
 from .crypto import auth_hash, derive_pair_key, sign_http_request, valid_dh_pub
 from .net import fetch_bytes, fetch_json, request
 from .qr import qr_svg
-from .transfer import broadcast_chat, download_file
+from .transfer import broadcast_chat, build_zip_archive, bulk_download_to_dir, download_file
 from .utils import (
     chunk_plan,
     chunk_slice,
     file_sha256,
     is_loopback,
     is_path_within,
+    normalize_tags,
     resolve_download_target,
     safe_filename,
     valid_host_header,
@@ -252,6 +252,13 @@ class LanXHandler(BaseHTTPRequestHandler):
     def _get_state(self, parsed):
         uid, role = self._session()
         self._respond(200, self.state.snapshot(uid, role))
+
+    def _get_autostart_status(self, parsed):
+        _, role = self._session()
+        if role != "host":
+            self._respond(403, {"error": "host access required"})
+            return
+        self._respond(200, autostart.get_status())
 
     def _get_qr_svg(self, parsed):
         text = parse_qs(parsed.query).get("text", [""])[0]
@@ -466,62 +473,8 @@ class LanXHandler(BaseHTTPRequestHandler):
         if not archive_name.lower().endswith(".zip"):
             archive_name += ".zip"
         temp_path = os.path.join(tempfile.gettempdir(), "lanx-zip-" + uuid.uuid4().hex[:12] + ".zip")
-        added = 0
         try:
-            with zipfile.ZipFile(temp_path, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
-                for fid in ids:
-                    with self.state.lock:
-                        rec = dict(self.state.catalog.get(fid, {}))
-                        allowed = bool(rec) and self.state.visible(rec, uid)
-                        local = dict(self.state.files.get(fid, {})) if rec.get("host") == self.state.device_id else None
-                        peer = dict(self.state.known.get(rec.get("host", ""), {})) if rec.get("host") != self.state.device_id else None
-                        pair_key = self.state.pair_key_bytes(rec.get("host", "")) if rec.get("host") != self.state.device_id else None
-                        my_id = self.state.device_id
-                    if not allowed:
-                        continue
-                    name = safe_filename(rec.get("name", "file"))
-                    # Text notes may be stored without extension; give them .txt in ZIP downloads.
-                    base = os.path.basename(name)
-                    if "." not in base and (len(base) <= 80):
-                        name = name + ".txt"
-                    # avoid duplicate names inside zip
-                    arcname = name
-                    existing = zf.namelist()
-                    if arcname in existing:
-                        base, ext = os.path.splitext(name)
-                        n = 2
-                        while arcname in existing:
-                            arcname = "%s_%d%s" % (base, n, ext)
-                            n += 1
-                    try:
-                        if rec.get("host") == self.state.device_id:
-                            src = local.get("path", "") if local else ""
-                            if src and os.path.isfile(src):
-                                zf.write(src, arcname)
-                                added += 1
-                        else:
-                            if not peer or not pair_key:
-                                continue
-                            status, plan = fetch_json(peer["ip"], peer["port"], "/api/file-manifest", {
-                                "file_id": fid, "from": my_id, "user_id": uid,
-                            }, auth_key=pair_key, sender_id=my_id)
-                            if status != 200:
-                                continue
-                            total = int(plan.get("total", 0))
-                            with zf.open(arcname, "w") as out:
-                                for index in range(total):
-                                    chunk_status, body = fetch_bytes(
-                                        peer["ip"], peer["port"], "/api/file-chunk",
-                                        {"file_id": fid, "index": index, "from": my_id, "user_id": uid},
-                                        timeout=30, auth_key=pair_key, sender_id=my_id,
-                                    )
-                                    if chunk_status != 200:
-                                        raise RuntimeError("chunk fetch failed")
-                                    out.write(body)
-                            added += 1
-                    except Exception:
-                        # skip failed file but keep archive usable
-                        continue
+            added = build_zip_archive(self.state, ids, uid, temp_path)
             if added == 0:
                 self._respond(404, {"error": "no downloadable files found"})
                 return
@@ -674,6 +627,8 @@ class LanXHandler(BaseHTTPRequestHandler):
             else state.clients.get(uid, {}).get("name", "Phone"),
             "visibility": "private", "selected": [], "created": time.time(),
             "share_token": secrets.token_hex(16),
+            "pinned": False,
+            "tags": [],
         }
         with state.lock:
             state.files[fid] = record
@@ -718,6 +673,8 @@ class LanXHandler(BaseHTTPRequestHandler):
             self.state.deleted[fid] = time.time()
             for hidden_ids in self.state.hidden.values():
                 hidden_ids.discard(fid)
+            for per_user in self.state.local_meta.values():
+                per_user.pop(fid, None)
         if path_to_remove and os.path.exists(path_to_remove):
             try:
                 os.remove(path_to_remove)
@@ -731,8 +688,47 @@ class LanXHandler(BaseHTTPRequestHandler):
         with self.state.lock:
             if valid_id(fid) and fid in self.state.catalog:
                 self.state.hidden.setdefault(uid, set()).add(fid)
+                if uid in self.state.local_meta:
+                    self.state.local_meta[uid].pop(fid, None)
         self.state.save()
         self._respond(200, {"ok": True})
+
+    def _post_file_meta(self, parsed, body, uid, role):
+        fid = str(body.get("id", ""))
+        if not valid_id(fid):
+            self._respond(400, {"error": "invalid file id"})
+            return
+        has_pinned = "pinned" in body
+        has_tags = "tags" in body
+        if not has_pinned and not has_tags:
+            self._respond(400, {"error": "nothing to update"})
+            return
+        pinned_val = bool(body.get("pinned")) if has_pinned else None
+        tags_val = normalize_tags(body.get("tags")) if has_tags else None
+        with self.state.lock:
+            own_rec = self.state.files.get(fid)
+            if own_rec and own_rec.get("owner") == uid:
+                if has_pinned:
+                    own_rec["pinned"] = pinned_val
+                if has_tags:
+                    own_rec["tags"] = tags_val
+                self.state.catalog[fid] = self.state.public_record(fid, own_rec)
+                res_pinned = bool(own_rec.get("pinned"))
+                res_tags = list(own_rec.get("tags", []))
+            else:
+                cat_rec = self.state.catalog.get(fid)
+                if not cat_rec or not self.state.visible(cat_rec, uid):
+                    self._respond(403, {"error": "not available"})
+                    return
+                override = self.state.local_meta.setdefault(uid, {}).setdefault(fid, {})
+                if has_pinned:
+                    override["pinned"] = pinned_val
+                if has_tags:
+                    override["tags"] = tags_val
+                res_pinned = bool(override.get("pinned", cat_rec.get("pinned")))
+                res_tags = list(override.get("tags", cat_rec.get("tags", [])))
+        self.state.save()
+        self._respond(200, {"ok": True, "id": fid, "pinned": res_pinned, "tags": res_tags})
 
     def _post_file_share_link(self, parsed, body, uid, role):
         fid = str(body.get("id", ""))
@@ -794,10 +790,51 @@ class LanXHandler(BaseHTTPRequestHandler):
         except OSError as exc:
             self._respond(400, {"error": str(exc)})
             return
+        if str(body.get("dir", "") or "").strip() and body.get("remember_dir", True):
+            with self.state.lock:
+                self.state.downloads_dir = dest_dir
+            self.state.save()
         threading.Thread(
             target=download_file, args=(self.state, fid, uid, dest_dir, dest_name), daemon=True
         ).start()
         self._respond(200, {"ok": True, "dir": dest_dir, "name": dest_name})
+
+    def _post_download_bulk(self, parsed, body, uid, role):
+        raw_ids = body.get("ids", [])
+        if not isinstance(raw_ids, list):
+            self._respond(400, {"error": "ids must be a list"})
+            return
+        ids = [str(x) for x in raw_ids if valid_id(str(x))]
+        if not ids:
+            self._respond(400, {"error": "no files selected"})
+            return
+        with self.state.lock:
+            default_dir = self.state.downloads_dir
+        dest_dir, _ = resolve_download_target(
+            default_dir,
+            "bulk",
+            target_dir=str(body.get("dir", "") or ""),
+        )
+        as_zip = bool(body.get("as_zip"))
+        zip_name = str(body.get("zip_name", "") or "")
+        names_map = body.get("names") if isinstance(body.get("names"), dict) else {}
+        try:
+            result = bulk_download_to_dir(
+                self.state, ids, uid, dest_dir,
+                as_zip=as_zip, zip_name=zip_name, names_map=names_map,
+            )
+        except OSError as exc:
+            self._respond(400, {"ok": False, "error": str(exc)})
+            return
+        if str(body.get("dir", "") or "").strip() and body.get("remember_dir", True):
+            with self.state.lock:
+                self.state.downloads_dir = dest_dir
+            self.state.save()
+        if not result.get("ok"):
+            err = (result.get("failed") or [{}])[0].get("error") or "could not save files"
+            self._respond(400, {**result, "error": err})
+            return
+        self._respond(200, result)
 
     def _post_library_add(self, parsed, body, uid, role):
         raw_path = str(body.get("path", "") or "")
@@ -830,6 +867,8 @@ class LanXHandler(BaseHTTPRequestHandler):
             else state.clients.get(uid, {}).get("name", "Phone"),
             "visibility": "private", "selected": [], "created": time.time(),
             "share_token": secrets.token_hex(16),
+            "pinned": False,
+            "tags": [],
         }
         with state.lock:
             state.files[fid] = record
@@ -1180,6 +1219,8 @@ class LanXHandler(BaseHTTPRequestHandler):
                 "created": created_val,
                 "host": host_val,
                 "seen": now,
+                "pinned": bool(record.get("pinned")),
+                "tags": normalize_tags(record.get("tags", [])),
             }
 
     def _merge_gossip_deleted(self, deleted_obj, sender, now):
@@ -1201,6 +1242,8 @@ class LanXHandler(BaseHTTPRequestHandler):
                     state.catalog.pop(fid, None)
                     for hidden_ids in state.hidden.values():
                         hidden_ids.discard(fid)
+                    for per_user in state.local_meta.values():
+                        per_user.pop(fid, None)
 
     def _post_peer_chat(self, parsed, body, sender_id):
         if str(body.get("from_id", "")) != sender_id:
@@ -1362,6 +1405,15 @@ class LanXHandler(BaseHTTPRequestHandler):
             "wan_profile": state.wan_profile,
         })
 
+    def _post_autostart(self, parsed, body, uid, role):
+        enabled = bool(body.get("enabled"))
+        try:
+            result = autostart.set_enabled(enabled, self.state)
+        except Exception as exc:
+            self._respond(400, {"ok": False, "error": str(exc)})
+            return
+        self._respond(200, result)
+
     def _post_qr(self, parsed, body, uid, role):
         token = secrets.token_hex(12)
         now = time.time()
@@ -1432,18 +1484,21 @@ _GET_ROUTES = {
     "/api/file-manifest": LanXHandler._get_peer_file,
     "/api/file-chunk": LanXHandler._get_peer_file,
     "/api/downloader/status": LanXHandler._get_downloader_status,
+    "/api/autostart/status": LanXHandler._get_autostart_status,
 }
 
 _POST_ROUTES = {
     "/api/qr-connect": ("public", LanXHandler._post_qr_connect),
     "/api/upload": ("user", LanXHandler._post_upload),
     "/api/file/visibility": ("user", LanXHandler._post_file_visibility),
+    "/api/file/meta": ("user", LanXHandler._post_file_meta),
     "/api/file/delete": ("user", LanXHandler._post_file_delete),
     "/api/file/hide": ("user", LanXHandler._post_file_hide),
     "/api/file/share-link": ("user", LanXHandler._post_file_share_link),
     "/api/chat": ("user", LanXHandler._post_api_chat),
     "/api/fs/mkdir": ("host", LanXHandler._post_fs_mkdir),
     "/api/download": ("host", LanXHandler._post_download),
+    "/api/download/bulk": ("host", LanXHandler._post_download_bulk),
     "/api/library/add": ("host", LanXHandler._post_library_add),
     "/api/download/delete": ("host", LanXHandler._post_download_delete),
     "/api/peer/add": ("host", LanXHandler._post_peer_add),
@@ -1452,6 +1507,7 @@ _POST_ROUTES = {
     "/connection/reject": ("host", LanXHandler._post_conn_reject),
     "/connection/remove": ("host", LanXHandler._post_conn_remove),
     "/api/settings": ("host", LanXHandler._post_settings),
+    "/api/autostart": ("host", LanXHandler._post_autostart),
     "/api/qr": ("host", LanXHandler._post_qr),
     "/connection/request": ("peer_auth", LanXHandler._post_conn_request),
     "/connection/accepted": ("peer_auth", LanXHandler._post_conn_accepted),

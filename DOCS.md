@@ -20,14 +20,17 @@ LanX is a zero-dependency, peer-to-peer LAN file-sharing and chat application bu
 
 ---
 
-## Recent Changes (UI)
+## Recent Changes (UI & Backend)
 
-- Moved **Upload files** panel to the right column; left column is focused on **Uploaded files** (Private/Public/Received).
-- Added multi-file selection with **Select all / Unselect all** and bulk **Make public / Make private / Download / Delete / Remove**.
-- Added bulk download choices: **individual downloads (default)** and **ZIP folder** download.
-- Improved previews for photos/videos/text (thumbnail + modal preview; audio/text rendering in modal).
-- Improved video/audio/text icons and added filename hover tooltip.
-- Text notes added from the UI are stored as text items (label shown in UI), copy action copies text content, and downloads/ZIP export use `.txt` filenames for extension-less text notes.
+- **Compact aligned layout**: Reduced outer side padding on header/main/panels and standardized row, toolbar, and control heights across desktop and mobile.
+- **Search & file-type filtering**: Added live search (by filename, sender, or `#tag`) and type filter (**Photos, Videos, Documents, Text, Audio, Archives, Other**) across Private, Public, and Received tabs.
+- **File pinning & searchable tags**: Added pin toggle (`POST /api/file/meta`, pinned files sort first) and tag manager modal (`#tagmodal`, single **Save** action, live search across existing tags, up to 8 tags per file) plus clickable `#tag` suggestions under the search bar.
+- **Streamlined Download modal & bulk save fixes**:
+  - Added `POST /api/download/bulk` (`Save N files to folder` and `Save as ZIP to folder`) with serialized atomic state writes and target-path locking.
+  - Fixed `download_file()` so saved downloads are no longer duplicated back into the **Private** tab.
+  - Remote browsers/phones get immediate 1-click single-file downloads; chosen save folders persist across downloads and restarts.
+- **Login autostart**: Added `lanx_core/autostart.py`, `--autostart {on,off}` CLI flag, `GET /api/autostart/status`, `POST /api/autostart`, and the **Start with machine** toggle in Settings.
+- **Previews & text notes**: Thumbnails and preview modal (image/video/audio/text); text notes display cleanly without `.txt` suffix in the UI and export as `.txt` on download/ZIP.
 
 ---
 
@@ -42,19 +45,20 @@ LanX/
 ├── .gitignore                   # Excludes __pycache__, received/, dist/, build/, etc.
 ├── lanx_core/
 │   ├── __init__.py              # Package metadata exports (APP_NAME, VERSION)
+│   ├── assets.py                # Static UI asset loader (filesystem cache + pkgutil zipapp fallback)
+│   ├── autostart.py             # Cross-platform login autostart helpers (Linux/macOS/Windows)
+│   ├── cli.py                   # CLI argument parsing and server lifecycle
 │   ├── config.py                # Ports, timeouts, limits, regexes, RFC 3526 DH prime
 │   ├── crypto.py                # PBKDF2 key derivation, DH validation, HMAC signing
 │   ├── downloader.py            # Optional link downloader (yt-dlp + ffmpeg) → mp3/mp4/mkv
-│   ├── utils.py                 # LAN IP probe, filename/path sanitization, Host check, atomic JSON I/O
-│   ├── state.py                 # AppState persistence, sessions, visibility, replay cache, rate limiter
 │   ├── net.py                   # Signed HTTP client helpers, discovery, gossip, janitor threads
-│   ├── transfer.py              # Parallel chunked downloader & network chat broadcaster
-│   ├── server.py                # Main HTTP/1.1 server & route-dispatched API handlers
 │   ├── packager.py              # Pure-Python builder (.deb, .pyz, .whl, .zip, .tar.gz, .ps1, .sh)
 │   ├── portal.py                # Dedicated LAN OS download portal server (default port 4444)
-│   ├── assets.py                # Static UI asset loader (filesystem cache + pkgutil zipapp fallback)
 │   ├── qr.py                    # Dependency-free SVG QR code encoder (Byte mode, ECC Level L, v1–v15)
-│   ├── cli.py                   # CLI argument parsing and server lifecycle
+│   ├── server.py                # Main HTTP/1.1 server & route-dispatched API handlers
+│   ├── state.py                 # AppState persistence, sessions, visibility, replay cache, rate limiter
+│   ├── transfer.py              # Parallel chunked downloader, bulk save/ZIP, & chat broadcaster
+│   ├── utils.py                 # LAN IP probe, filename/path/tag sanitization, Host check, atomic JSON I/O
 │   └── ui/
 │       ├── index.html           # Main web UI markup
 │       ├── style.css            # Shared dark/light theme styles (main UI + download portal)
@@ -106,16 +110,12 @@ LanX
                   File Download
 ```
 
-### Network Modes (implemented)
-- **LAN (default, Direct P2P):** UDP discovery is active (`discovery_sender`/`discovery_receiver`). Nearby devices auto-appear and connect via existing DH handshake.
-- **WAN / Private P2P (Tailscale/VPN):** UDP discovery is disabled at startup. User adds peer by reachable address (`POST /api/peer/add`, UI “Add device address”), then connects normally. File transfer stays direct P2P through LanX peer connection.
-- **WAN / Public URL (Cloudflare Tunnel/HTTPS):** UDP discovery also off (WAN mode). File stays local in host library. Owner makes file Public/Selected and copies a token-gated public link (`POST /api/file/share-link` -> `GET /public/file?...`). Recipient downloads via browser/HTTPS through tunnel/reverse proxy. Recipient does **not** need LanX installed.
-- **Public host:** Optional `--public-host` / Settings value used for Host-header allowlisting and for generating share/QR URLs. For Cloudflare Tunnel, set this to tunnel domain (e.g. `xxx.trycloudflare.com`).
+### Network Model (implemented & extension hooks)
+- **LAN (active runtime default, Direct P2P):** UDP discovery is active (`discovery_sender`/`discovery_receiver`). Nearby devices auto-appear and connect via the DH handshake.
+- **Manual Peer Bootstrap:** `POST /api/peer/add` + `GET /api/peer-info` allow adding a reachable peer by `host[:port]` or URL, then connecting with the standard DH handshake.
+- **Public Share Links:** Owners can switch a file to `Public` or `Selected` and copy a token-gated link (`POST /api/file/share-link` → `GET /public/file?id=...&token=...`), optionally served behind HTTPS/reverse proxy or VPN.
 
-### Important implementation notes
-- `network_mode` is persisted (`lan`/`wan`). `wan_profile` is persisted (`private_p2p`/`public_url`) for UI/flow guidance.
-- Changing LAN/WAN mode is saved immediately but **restart is recommended** because discovery threads are started/stopped only at process startup (`lanx_core/cli.py`).
-- Public URL download is independent of LanX peer installation; Private P2P requires LanX on both peers (or compatible peer API).
+*Note:* `AppState` currently initializes runtime mode to `lan` at startup (`lanx_core/state.py`), while `network_mode`/`public_host`/`wan_profile` fields remain in `.lanx_state.json` and `/api/settings` for compatibility.
 
 
 ### Background Threads (`lanx_core/net.py`)
@@ -127,35 +127,27 @@ LanX
 
 ## Web UI Sections & Controls
 
-### 1. My files (Left Side — `#panel-library`)
+### 1. Uploaded Files (Left Side — `#panel-library`)
 - **Tabs (order):** **Private** (default) → **Public** → **Received**.
-- **Upload Area**: Drag-and-drop or click **Choose files** / **Choose folder**.
-- **Live Upload Queue (`#uploads`)**:
-  - Uploads run in a bounded pool of up to **3 concurrent transfers** (`XMLHttpRequest` to `POST /api/upload`).
-  - Displays uploaded/total bytes, percentage, transfer speed (`MB/s`), **`Finalizing & verifying…`** during server SHA-256 hashing, **Cancel** (`xhr.abort()`), server error reporting, and **Dismiss**.
-- **Private Section (`#privfiles`)**:
-  - Displays your `private` files (all newly uploaded files start here).
-  - Controls: Visibility selector (to move a file to `Public` or `Selected` when ready) and **`Remove`** only (no public share link / download actions for private files).
-- **Public Section (`#pubfiles`)**:
-  - Displays your `public` and `selected` files.
-  - Controls: Visibility selector (`Private` / `Public` / `Selected` + per-device checkboxes), **`Copy link`** (creates/copies a token-gated public download link via `POST /api/file/share-link`), **`Download`** (Save to path or Download in browser), and **`Remove`** (`POST /api/file/delete`).
-  - Public share links download via `GET /public/file?id=...&token=...&name=...` (no LanX session). The file must not be private.
-- **Received (`#tab-received`)**:
-  - Shows files shared by connected peers (with copy/download/hide actions as before).
+- **Search, Filter & Tag Suggestions (`#filetoolbar`, `#tagsuggestions`)**:
+  - Search by filename, sender, or `#tag`.
+  - Filter by file type (`All types`, `Photos`, `Videos`, `Documents`, `Text`, `Audio`, `Archives`, `Other`).
+  - Clickable `#tag` suggestion chips filter live as you type (including matching tags from other tabs).
+- **Bulk Bar (`#bulkbar`)**: Select visible files with **Select all / Unselect all**, then bulk **Make public**, **Make private**, **Download**, or **Delete / Remove**.
+- **Row Controls**:
+  - **Pin (`data-pin`)**: Pin/unpin files to keep them sorted at the top.
+  - **Tag (`data-tag`)**: Open `#tagmodal` to manage up to 8 tags with live search across existing tags and a single **Save** action.
+  - **Private / Public / Selected**: Visibility selector, per-device checkboxes (for `Selected`), **Copy** (text content for text notes, `/public/file` share link for public/selected files, stream URL for received files), **Download**, and **Delete / Remove**.
+- **Download Modal (`#dlmodal`)**:
+  - **Host**: **Save to folder on this computer** (**Save to folder**, **Save N files to folder**, or **Save as ZIP to folder**) or **Download in browser** (**Download in browser**, **Download as ZIP**, or **Download separately**). Chosen folders are saved automatically across downloads and restarts.
+  - **Remote browser / phone**: 1-click immediate download for single files, or **Download as ZIP** / **Download separately** for multiple files.
 
-### 2. Received (Right Side — `#panel-shared` / `#netfiles`)
-- Displays files shared with you by connected devices on the network.
-- Displays the host's **Save folder** bar (`#net-pathbar`) with a **Change** folder browser.
-- Controls on every received file: **`Copy`**, **`Download`** (with live progress bar during parallel chunk downloads), and **`Remove`** (`POST /api/file/hide`).
-
-### 3. Devices, Chat, Saved Downloads & Settings
-- **Devices (`#panel-connections`)**: Shows mode chip (`LAN`/`WAN`) and context hint.
-  - **LAN mode:** lists nearby auto-discovered devices (`Connect` / `Accept` / `Reject`).
-  - **WAN mode:** shows manual address box (`Add device by address` -> `POST /api/peer/add`) because UDP discovery is not used.
-  - Connected members list supports `Disconnect` (revokes peer/QR-paired phone session mapping as applicable).
-- **Chat**: Real-time broadcast messaging across connected peers (`maxlength=500`). UI aligns your own messages to the right (`You`) and peer messages to the left; message ownership is based on sender device id (`from_id`).
-- **Saved downloads (`#panel-downloads`, host only)**: Lists files saved locally with **`Copy`** (local path), **`Share`** (copies into `My files` as private), and **`Remove`** (`POST /api/download/delete`).
-- **Settings (`#panel-settings`, host only)**: Edit device display name, set/clear shared network passcode, browse/save default download folder, set **Network mode** (`lan`/`wan`), and set **Public host/domain** (used for share/QR URLs and Host-header allowlist).
+### 2. Upload, Devices, Chat, Saved Downloads & Settings (Right Side)
+- **Upload Area (`#panel-upload`)**: Drag-and-drop, **Choose files**, **Choose folder**, **Add text** / paste note, and **Auto-attach copied text** toggle, backed by a 3-concurrent XHR queue (`#uploads`) with live speed and cancel controls.
+- **Devices (`#panel-connections`)**: Lists nearby UDP-discovered devices (`Connect` / `Accept` / `Reject`) and connected members (`Disconnect`).
+- **Chat**: Real-time broadcast messaging across connected peers (`maxlength=500`). Your messages align right (`You`) and peer messages align left based on `from_id`.
+- **Saved downloads (`#panel-downloads`, host only)**: Lists files saved locally (from LAN peers, bulk saves, and Link Downloader) with **Copy** (path), **Share** (copies into `My files` as private), and **Remove** (`POST /api/download/delete`).
+- **Settings (`#panel-settings`, host only)**: Edit device display name, set/clear shared network passcode, browse/save default download folder (auto-saved when chosen via folder browser), and toggle **Start with machine** (`GET /api/autostart/status`, `POST /api/autostart`).
 
 ### Clipboard Copy Behavior (`copyText`)
 - Uses `navigator.clipboard.writeText()` in secure contexts (`localhost` / HTTPS) and automatically falls back to an offscreen `<textarea>` + `document.execCommand('copy')` on plain HTTP LAN URLs (`http://<lan-ip>:8321` and `:4444`).
@@ -261,20 +253,23 @@ LanX core remains dependency-free. `lanx_core/downloader.py` only shells out whe
 - **Files & Filesystem**:
   - `POST /api/upload?name=...` (user/host) — streamed file upload into `library/` (stores per-file `share_token`)
   - `POST /api/file/visibility` (user/host) — update `private` / `public` / `selected`
+  - `POST /api/file/meta` (user/host) — update `pinned` and `tags` (updates owner catalog/gossip or local per-user override on received files)
   - `POST /api/file/share-link` (user/host, owner) — returns token-gated public download URL (file must not be private)
   - `GET /public/file?id=...&token=...&name=...` (public, token-gated) — direct download for shared public/selected file
   - `POST /api/file/delete` (user/host) — delete owned file and emit tombstone
   - `POST /api/file/hide` (user/host) — remove a shared file from the user's Received list
-  - `GET /api/file/stream?id=...` (user/host) — authenticated in-app/browser stream (session required)
-  - `GET /api/files/archive?ids=<id,id,...>&name=<name>.zip` (user/host) — downloads selected visible files as a ZIP (local or remote peer files; unauthenticated in no-passcode local mode, subject to normal session/visibility rules)
-  - `POST /api/download` (host) — parallel chunked download (`<= 1 MB` single chunk, `> 1 MB` up to 6 parallel 256 KB+ chunks + SHA-256 verification)
+  - `GET /api/file/stream?id=...` (user/host) — authenticated in-app/browser stream
+  - `GET /api/files/archive?ids=<id,id,...>&name=<name>.zip` (user/host) — streams selected visible files as a ZIP archive
+  - `POST /api/download` (host) — parallel chunked download (`<= 1 MB` single chunk, `> 1 MB` up to 6 parallel 256 KB+ chunks + SHA-256 verification) and persists chosen `dir`
+  - `POST /api/download/bulk` (host) — saves multiple selected files (individually or `as_zip: true`) directly into `dir`, persists `dir`, and returns exact `saved`/`failed` results
   - `GET /api/fs/list`, `POST /api/fs/mkdir`, `POST /api/library/add`, `POST /api/download/delete` (host)
-- **Peers, Chat & Settings**:
-  - `POST /api/peer/add` (host) — manual WAN/LAN bootstrap by address (`host[:port]`/URL), resolves and stores peer, then use `/connect`
+- **Peers, Chat, Settings & Autostart**:
+  - `POST /api/peer/add` (host) — manual peer bootstrap by address (`host[:port]`/URL), resolves and stores peer, then use `/connect`
   - `POST /connect`, `/connection/accept`, `/connection/reject`, `/connection/remove` (host)
   - `POST /connection/request`, `/connection/accepted`, `/connection/rejected` (`peer_auth` signed)
   - `POST /connection/removed`, `/gossip`, `/chat`, `GET /api/file-manifest`, `GET /api/file-chunk` (`peer_pair` signed)
-  - `POST /api/chat` (user/host), `POST /api/settings` (host; includes `network_mode`, `public_host`, downloads dir, name, passcode)
+  - `POST /api/chat` (user/host), `POST /api/settings` (host; `downloads_dir`, `name`, `passcode`, etc.)
+  - `GET /api/autostart/status`, `POST /api/autostart` (host) — query or toggle login autostart (`lanx_core/autostart.py`)
 
  - **Link Downloader** (host; optional tools):
    - `GET /api/downloader/status` — tool availability, versions, recent jobs, downloads dir
@@ -310,11 +305,10 @@ python3 lanx.py [options]   # or: lanx [options]
 | `--portal-port PORT` | `4444` | Fixed public LAN OS download portal port |
 | `--no-portal` | `false` | Disable the OS download portal |
 | `--discovery-port PORT` | `45231` | UDP discovery port (LAN mode) |
-| `--downloads DIR` | `./received` or `~/LanX` | Base directory for `library/`, `.lanx_state.json`, and downloads |
+| `--downloads DIR` | `./received` or `~/LanX` | Base directory for `library/`, `.lanx_state.json`, and initial default downloads |
 | `--passcode CODE` | `""` | Shared group passcode |
-| `--mode lan\|wan` | `lan` | `lan` = UDP auto-discovery; `wan` = manual peer address connect (no UDP discovery) |
-| `--public-host HOST` | `""` | Public host/domain/IP allowed by Host check and used for share/QR URLs |
 | `--no-browser` | `false` | Do not open a browser tab on startup |
+| `--autostart {on,off}` | `none` | Enable or disable starting LanX automatically at login |
 | `--verbose` | `false` | Log HTTP requests to stderr |
 
 ### Firewall Rules (LAN)
@@ -324,38 +318,25 @@ sudo ufw allow 8321,4444/tcp
 sudo ufw allow 45231/udp
 ```
 
-### WAN setup (manual / public link)
-1. Start with a strong passcode on all peers:
-   ```bash
-   python3 lanx.py --mode wan --public-host your-domain-or-ip --passcode "strong-shared-secret"
-   ```
-2. Open TCP `8321` (and `4444` only if needed). UDP `45231` is not required in WAN mode.
-3. In UI Settings, set **Network mode = WAN** and **Public host/domain**.
-4. Add remote peer by `host:port` in Devices panel, then click Connect (existing DH handshake/auth still applies).
-5. For file sharing by link: upload file locally, set visibility to **Public** (or Selected), click copy-link; share the generated `/public/file?...token=...` URL.
-
-**Important:** For real internet exposure use HTTPS/TLS reverse proxy or VPN. LanX signs/authenticates control requests, but file/chat payload transport is plain HTTP unless wrapped by TLS/VPN.
+### Public Link & Reverse Proxy / VPN Note
+For internet exposure, wrap LanX with an HTTPS/TLS reverse proxy or VPN (such as Tailscale or Cloudflare Tunnel). LanX signs and authenticates peer control requests, while HTTP file/chat payloads are unencrypted without TLS/VPN.
 
 ---
 
 ## Persistence & State Format
 
-State is serialized inside `AppState.lock` via `json.dumps()` and written atomically (`<path>.tmp` -> `os.chmod(..., 0o600)` -> `os.replace`) to `.lanx_state.json` inside the data directory:
-- `device_id`, `session_key`, `admin_secret` (legacy/internal), `name`, `auth` (PBKDF2/SHA-256 digest, never plaintext passcode), `downloads_dir`
-- `network_mode` (`lan`/`wan`), `public_host`
+State is serialized inside `AppState._save_lock` / `AppState.lock` via `json.dumps()` and written atomically (`<path>.<rand>.tmp` -> `os.chmod(..., 0o600)` -> `os.replace`) to `.lanx_state.json` inside the data directory:
+- `device_id`, `session_key`, `admin_secret` (legacy/internal), `name`, `auth` (PBKDF2/SHA-256 digest, never plaintext passcode), `downloads_dir` (preserved across restarts once saved)
+- `network_mode`, `public_host`, `wan_profile` (persisted state fields)
 - `connections`, `peer_keys` (hex pairwise DH keys), `known`, `adj`
-- `files` (includes per-file `share_token` for public download links), `catalog` (no `share_token`), `deleted`, `hidden`, `clients`, `downloads`, `chat` (last 100 messages)
+- `files` (includes `share_token`, `pinned`, `tags`), `catalog` (no `share_token`), `deleted`, `hidden`, `local_meta` (per-user pin/tag overrides for received files), `clients`, `downloads`, `chat` (last 100 messages)
 
-### Current status / next implementation notes (for next dev/AI)
-- **Implemented now:** LAN/WAN mode toggle, manual peer add (`/api/peer/add` + `/api/peer-info`), public-host-aware URL/Host handling, token-gated public file download link (`/api/file/share-link` -> `/public/file`), and the swappable Link Downloader mode (optional yt-dlp/ffmpeg).
-- Downloader jobs live in memory only (not in `.lanx_state.json`); completed files are appended to `state.downloads` so they survive restarts as Saved downloads.
-- **WAN behavior:** discovery is off in WAN mode by design; use manual address + Connect. Existing DH+HMAC peer auth remains.
+### Implementation notes
+- Downloader jobs (`yt-dlp`) live in memory only (not in `.lanx_state.json`); completed files are appended to `state.downloads` so they survive restarts under **Saved downloads**.
 - **Not implemented yet (recommended next):**
   - Native HTTPS/TLS option (currently rely on reverse proxy/VPN).
   - Optional link expiry/revocation/one-time download limits for `/public/file` tokens.
-  - Optional UI indicator to copy/regenerate/revoke per-file share link.
-  - Optional explicit bind address/behind-proxy trust settings.
-  - Better WAN reachability checks (NAT/port-forward diagnostics) and docs/screenshots.
+  - Optional UI indicator to regenerate/revoke per-file share links.
 - **Security caution:** `/public/file` token is a bearer secret; HTTP payloads are not encrypted without TLS/VPN. UI is intentionally no-login for ease of use; use trusted network/VPN/TLS and passcode for peer protection.
 
 ---

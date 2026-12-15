@@ -66,6 +66,26 @@
         <button class="seg-tab" data-ftab="received">Received <span class="tab-badge" id="netfilecount">0</span></button>
       </div>
 
+      <div class="file-toolbar" id="filetoolbar">
+        <div class="search-wrap">
+          <svg class="search-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input id="filefilterq" class="file-filter-input" type="search" placeholder="Search files, sender, or #tag…" aria-label="Search files">
+        </div>
+        <select id="filefiltertype" class="file-filter-select" aria-label="Filter by file type">
+          <option value="all">All types</option>
+          <option value="photo">Photos</option>
+          <option value="video">Videos</option>
+          <option value="document">Documents</option>
+          <option value="text">Text</option>
+          <option value="audio">Audio</option>
+          <option value="archive">Archives</option>
+          <option value="other">Other</option>
+        </select>
+        <button class="tiny ghost file-filter-clear" id="filefilterclear" type="button" title="Reset search and filter">Reset</button>
+      </div>
+
+      <div class="tag-suggest-bar" id="tagsuggestions" style="display:none"></div>
+
       <div class="bulkbar" id="bulkbar">
         <label class="bulk-check"><input type="checkbox" id="selectall"> <span id="selectalllabel">Select all</span></label>
         <span class="bulk-count" id="bulkcount">0 selected</span>
@@ -292,6 +312,14 @@
         </button>
       </div>
     </div>
+    <div class="field" id="autostartfield" style="display:none">
+      <label>Start with machine</label>
+      <label class="toggle-row" for="autostarttoggle">
+        <input type="checkbox" id="autostarttoggle">
+        <span>Start LanX automatically when I log in</span>
+      </label>
+      <p class="hint" id="autostartstatus" style="margin:6px 0 0">Checking…</p>
+    </div>
   </div>
 </div>
 
@@ -326,28 +354,50 @@
   </div>
 </div>
 
-<!-- Save File Modal -->
+<!-- Download File Modal -->
 <div class="modal" id="dlmodal">
   <div class="box left">
-    <h2>Save file</h2>
-    <p class="hint" id="dlfileinfo" style="margin-bottom:10px"></p>
-    <div class="field" id="dlfolder-field">
-      <label for="dlfolder">Save to folder</label>
-      <div class="rowline">
-        <input id="dlfolder" placeholder="/path/to/folder">
-        <button class="ghost icon-btn" id="dlbrowse" title="Browse folder" aria-label="Browse folder">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-        </button>
+    <div class="modal-head">
+      <h2 id="dltitle">Download file</h2>
+      <button class="tiny icon-btn" id="dlcancel" type="button" title="Close" aria-label="Close download dialog">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <p class="hint" id="dlfileinfo" style="margin-bottom:12px"></p>
+
+    <div class="dl-choice-card" id="dlfolder-section">
+      <div class="dl-choice-head">
+        <b>Save to folder on this computer</b>
+        <small>Direct parallel transfer with SHA-256 verification</small>
+      </div>
+      <div class="field" style="margin:10px 0 0">
+        <label for="dlfolder">Folder</label>
+        <div class="rowline">
+          <input id="dlfolder" placeholder="/path/to/folder">
+          <button class="ghost icon-btn" id="dlbrowse" type="button" title="Browse folder" aria-label="Browse folder">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="field" id="dlfilename-field" style="margin:10px 0 0">
+        <label for="dlfilename">File name</label>
+        <input id="dlfilename">
+      </div>
+      <div class="actions" style="margin-top:12px">
+        <button id="dlconfirm" type="button">Save to folder</button>
+        <button class="ghost" id="dlsavezip" type="button" style="display:none">Save as ZIP to folder</button>
       </div>
     </div>
-    <div class="field">
-      <label for="dlfilename">File name</label>
-      <input id="dlfilename">
-    </div>
-    <div class="actions" style="margin-top:14px">
-      <button id="dlconfirm">Save to path</button>
-      <button class="ghost" id="dlbrowser">Download in browser</button>
-      <button class="ghost" id="dlcancel">Cancel</button>
+
+    <div class="dl-choice-card" id="dlbrowser-section">
+      <div class="dl-choice-head">
+        <b>Download in browser</b>
+        <small id="dlbrowserhint">Starts a normal browser download</small>
+      </div>
+      <div class="actions" style="margin-top:10px">
+        <button class="ghost" id="dlzip" type="button" style="display:none">Download as ZIP</button>
+        <button class="ghost" id="dlbrowser" type="button">Download in browser</button>
+      </div>
     </div>
   </div>
 </div>
@@ -369,6 +419,32 @@
       </div>
     </div>
     <div id="previewbody" class="preview-body"></div>
+  </div>
+</div>
+
+<!-- Manage Tags Modal -->
+<div class="modal" id="tagmodal">
+  <div class="box left">
+    <div class="modal-head">
+      <h2>Manage tags</h2>
+      <button class="tiny icon-btn" id="tagclose" title="Close" aria-label="Close tags">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <p class="hint" id="tagfileinfo" style="margin-bottom:10px"></p>
+    <div class="tag-modal-list" id="tagmodallist"></div>
+    <div class="field">
+      <label for="taginput">Add or search existing tags (max 8 · press Enter for multiple)</label>
+      <input id="taginput" maxlength="24" placeholder="Type new tag or search existing…">
+    </div>
+    <div class="field" id="tagmodalsuggestwrap" style="display:none">
+      <label id="tagmodalsuggestlabel">Existing tags</label>
+      <div class="tag-modal-suggest" id="tagmodalsuggest"></div>
+    </div>
+    <div class="actions" style="margin-top:14px">
+      <button id="tagsave" type="button">Save</button>
+      <button class="ghost" id="tagcancel" type="button">Cancel</button>
+    </div>
   </div>
 </div>
 
