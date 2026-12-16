@@ -16,10 +16,10 @@
       <span class="brand-name">Lan<span>X</span></span>
       <small class="ver-pill">v3</small>
     </a>
-    <div class="tagline">Fast LAN P2P sharing &amp; link media downloader</div>
+    <div class="tagline">Fast LAN P2P sharing, media downloader &amp; calculator</div>
   </div>
 
-  <div class="seg-tabs mode-switch" id="modeswitch" title="Switch between LAN file sharing and the link downloader">
+  <div class="seg-tabs mode-switch" id="modeswitch" title="Switch between LAN file sharing, link downloader, and compound interest calculator">
     <button class="seg-tab active" data-mode="p2p">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
       <span>LAN P2P</span>
@@ -27,6 +27,10 @@
     <button class="seg-tab" data-mode="downloader">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
       <span>Downloader</span>
+    </button>
+    <button class="seg-tab" data-mode="calculator">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="11" x2="8.01" y2="11"/><line x1="12" y1="11" x2="12.01" y2="11"/><line x1="16" y1="11" x2="16.01" y2="11"/><line x1="8" y1="15" x2="8.01" y2="15"/><line x1="12" y1="15" x2="12.01" y2="15"/><line x1="16" y1="15" x2="16.01" y2="15"/><line x1="8" y1="19" x2="12" y2="19"/><line x1="16" y1="19" x2="16.01" y2="19"/></svg>
+      <span>Calculator</span>
     </button>
   </div>
 
@@ -305,6 +309,66 @@
     <div class="dl-history-list" id="dlhistory">
       <div class="dl-skeleton"><i class="spinner"></i><span>Loading download history…</span></div>
     </div>
+  </aside>
+</main>
+
+<main id="mode-calculator" class="dl-main calc-main" style="display:none">
+  <section class="panel calc-form-panel">
+    <div class="panel-head">
+      <div>
+        <h2>Compound Interest Calculator</h2>
+        <p class="hint">Enter principal amount, annual interest rate (% per year), and duration in days, months, or years.</p>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="ciamount">Amount (Principal)</label>
+      <input id="ciamount" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 10,000" value="10,000">
+    </div>
+
+    <div class="field">
+      <label for="cirate">Rate (% per year)</label>
+      <input id="cirate" type="number" min="0" step="any" inputmode="decimal" placeholder="e.g. 8" value="8">
+    </div>
+
+    <div class="field">
+      <label for="ciduration">Duration</label>
+      <input id="ciduration" type="number" min="0" step="any" inputmode="decimal" placeholder="e.g. 5" value="5">
+      <div class="seg-tabs calc-units" id="ciunits" role="group" aria-label="Duration unit">
+        <button type="button" class="seg-tab" data-ciunit="day">Days</button>
+        <button type="button" class="seg-tab" data-ciunit="month">Months</button>
+        <button type="button" class="seg-tab active" data-ciunit="year">Years</button>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button type="button" class="icon-btn" id="cicalcbtn">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+        <span>Calculate</span>
+      </button>
+      <button type="button" class="ghost icon-btn" id="cicopy">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        <span>Copy result</span>
+      </button>
+      <button type="button" class="ghost" id="cireset">Reset</button>
+    </div>
+
+    <p class="hint" style="margin:14px 0 0">Annual compounding: <code>A = P × (1 + r / 100)<sup>t</sup></code> where <code>1 year = 12 months = 365 days</code>.</p>
+  </section>
+
+  <aside class="panel dl-side calc-side" id="panel-calc-result">
+    <div class="panel-head calc-result-head">
+      <div>
+        <h2>Analysis &amp; Growth <span class="badge public" id="cibadge">Ready</span></h2>
+        <p class="hint" id="cisubtitle">Live compound interest breakdown.</p>
+      </div>
+      <button type="button" class="tiny ghost icon-btn" id="cicsv" title="Export schedule as CSV">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>CSV</span>
+      </button>
+    </div>
+
+    <div id="ciresult"></div>
   </aside>
 </main>
 

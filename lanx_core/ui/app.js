@@ -5,7 +5,12 @@ let selectedUsers = {}, lastDlKey = '', lastChatKey = '', firstPoll = true;
 let cache = {}, pendingDlId = '', dirBrowserPath = '', dirBrowserCb = null;
 let dirParentPath = null, polling = false;
 let uploadJobs = [], nextUploadId = 1;
-let activeMode = localStorage.getItem('lanx-mode') === 'downloader' ? 'downloader' : 'p2p';
+const _savedMode = localStorage.getItem('lanx-mode');
+let activeMode = (_savedMode === 'downloader' || _savedMode === 'calculator') ? _savedMode : 'p2p';
+let ciUnit = 'year';
+let ciChartType = 'area';
+let ciLastSummary = '';
+let ciLastData = null;
 let dlFormat = 'mp3', dlQuality = 'best', dlInfo = null;
 let dlSelected = '', dlHistFilter = 'all', dlMainTab = 'details';
 let dlReady = false, dlProbing = false, dlStarting = false;
@@ -1763,15 +1768,16 @@ $('homelink').onclick = e => {
 // ---------------------------------------------------------------------------
 
 function applyMode(mode, persist){
-  activeMode = mode === 'downloader' ? 'downloader' : 'p2p';
+  activeMode = (mode === 'downloader' || mode === 'calculator') ? mode : 'p2p';
   if(persist !== false) localStorage.setItem('lanx-mode', activeMode);
-  const isDl = activeMode === 'downloader';
-  if($('mode-p2p')) $('mode-p2p').style.display = isDl ? 'none' : '';
-  if($('mode-downloader')) $('mode-downloader').style.display = isDl ? '' : 'none';
+  if($('mode-p2p')) $('mode-p2p').style.display = activeMode === 'p2p' ? '' : 'none';
+  if($('mode-downloader')) $('mode-downloader').style.display = activeMode === 'downloader' ? '' : 'none';
+  if($('mode-calculator')) $('mode-calculator').style.display = activeMode === 'calculator' ? '' : 'none';
   $('modeswitch').querySelectorAll('[data-mode]').forEach(b => {
     b.classList.toggle('active', b.dataset.mode === activeMode);
   });
-  if(isDl) poll();
+  if(activeMode === 'downloader') poll();
+  if(activeMode === 'calculator') renderCalculator();
 }
 
 function renderQualities(){
@@ -2359,9 +2365,554 @@ $('dldlchange').onclick = () => {
   openDirBrowser(S.settings.downloads_dir, p => saveDefaultDir(p));
 };
 
+// ---------------------------------------------------------------------------
+// Compound Interest Calculator mode
+// ---------------------------------------------------------------------------
+
+function ciFmtNum(n){
+  if(!Number.isFinite(n)) return '—';
+  return new Intl.NumberFormat(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(n);
+}
+
+function ciFmtCompact(n){
+  if(!Number.isFinite(n)) return '0';
+  const abs = Math.abs(n);
+  const trim = s => s.replace(/\.0+$|(\.\d*[1-9])0+$/, '$1');
+  if(abs >= 1e12) return trim((n / 1e12).toFixed(2)) + 'T';
+  if(abs >= 1e9) return trim((n / 1e9).toFixed(2)) + 'B';
+  if(abs >= 1e6) return trim((n / 1e6).toFixed(2)) + 'M';
+  if(abs >= 1e3) return trim((n / 1e3).toFixed(1)) + 'K';
+  if(abs > 0 && abs < 10) return trim(n.toFixed(2));
+  return String(Math.round(n));
+}
+
+function ciDurationToYears(duration, unit){
+  if(unit === 'day') return duration / 365;
+  if(unit === 'month') return duration / 12;
+  return duration;
+}
+
+function ciUnitLabel(unit, val){
+  const singular = unit === 'day' ? 'day' : unit === 'month' ? 'month' : 'year';
+  return val === 1 ? singular : singular + 's';
+}
+
+function ciBuildSchedule(principal, rate, duration, unit){
+  if(duration <= 0 || principal < 0 || rate < 0) return [];
+  let stepUnit = unit;
+  let stepSize = 1;
+  let totalSteps = duration;
+  if(unit === 'day' && duration > 730){
+    stepUnit = 'year';
+    totalSteps = duration / 365;
+  }else if(unit === 'day' && duration > 31){
+    stepSize = 30;
+  }else if(unit === 'month' && duration > 60){
+    stepUnit = 'year';
+    totalSteps = duration / 12;
+  }
+
+  const points = [];
+  const maxRows = 100;
+  if(totalSteps / stepSize > maxRows){
+    stepSize = Math.ceil(totalSteps / maxRows);
+  }
+  for(let t = stepSize; t < totalSteps - 1e-9; t += stepSize){
+    points.push(t);
+  }
+  points.push(totalSteps);
+
+  const rows = [];
+  let prevBalance = principal;
+  for(const pt of points){
+    const yrs = ciDurationToYears(pt, stepUnit);
+    const balance = principal * Math.pow(1 + rate / 100, yrs);
+    if(!Number.isFinite(balance)) break;
+    const cumInterest = balance - principal;
+    const periodInterest = balance - prevBalance;
+    const labelNum = Number.isInteger(pt) ? String(pt) : pt.toFixed(2).replace(/\.?0+$/, '');
+    rows.push({
+      label: labelNum + ' ' + ciUnitLabel(stepUnit, Number(labelNum)),
+      startBalance: prevBalance,
+      periodInterest,
+      cumInterest,
+      balance,
+    });
+    prevBalance = balance;
+  }
+  return rows;
+}
+
+function ciSamplePoints(points, limit){
+  if(points.length <= limit) return points;
+  const out = [];
+  const last = points.length - 1;
+  for(let i = 0; i < limit; i++){
+    const idx = Math.round((i * last) / (limit - 1));
+    if(!out.length || out[out.length - 1]._idx !== idx){
+      out.push({...points[idx], _idx: idx});
+    }
+  }
+  return out;
+}
+
+function ciReadoutHtml(pt){
+  return '<span><b>' + esc(pt.label) + '</b></span>' +
+    '<span>Principal: <b>' + esc(ciFmtNum(pt.principal)) + '</b></span>' +
+    '<span>Interest: <span class="pos">+' + esc(ciFmtNum(pt.cumInterest)) + '</span></span>' +
+    '<span>Total: <b>' + esc(ciFmtNum(pt.balance)) + '</b></span>';
+}
+
+function ciRenderChartSvg(principal, total, schedule){
+  const rawPoints = [{
+    label: 'Start',
+    principal,
+    cumInterest: 0,
+    balance: principal,
+  }].concat(schedule.map(r => ({
+    label: r.label,
+    principal,
+    cumInterest: r.cumInterest,
+    balance: r.balance,
+  })));
+  if(rawPoints.length === 1){
+    rawPoints.push({label: 'End', principal, cumInterest: total - principal, balance: total});
+  }
+
+  const W = 640, H = 240;
+  const padL = 56, padR = 16, padT = 16, padB = 30;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const maxVal = Math.max(total, principal, 1);
+  const yScale = v => padT + plotH - (Math.max(0, v) / maxVal) * plotH;
+
+  const gridLines = [];
+  for(let i = 0; i <= 4; i++){
+    const val = (maxVal * i) / 4;
+    const y = yScale(val);
+    gridLines.push(
+      '<line class="calc-grid-line" x1="' + padL + '" y1="' + y.toFixed(1) +
+      '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '"/>' +
+      '<text class="calc-axis-text" x="' + (padL - 8) + '" y="' + (y + 3.5).toFixed(1) +
+      '" text-anchor="end">' + esc(ciFmtCompact(val)) + '</text>'
+    );
+  }
+
+  let bodySvg = '';
+  let chartPts = rawPoints;
+
+  if(ciChartType === 'bar'){
+    chartPts = ciSamplePoints(rawPoints.slice(1), 24);
+    const n = Math.max(1, chartPts.length);
+    const slotW = plotW / n;
+    const barW = Math.max(4, Math.min(28, slotW * 0.64));
+    const baseY = yScale(0);
+    const labelStep = Math.max(1, Math.ceil(n / 6));
+    const bars = chartPts.map((pt, idx) => {
+      const cx = padL + slotW * (idx + 0.5);
+      const x = cx - barW / 2;
+      const yTotal = yScale(pt.balance);
+      const yPrin = yScale(pt.principal);
+      const hPrin = Math.max(0, baseY - yPrin);
+      const hInt = Math.max(0, yPrin - yTotal);
+      const activeCls = idx === chartPts.length - 1 ? ' active' : '';
+      const xLabel = (idx === 0 || idx === chartPts.length - 1 || idx % labelStep === 0)
+        ? '<text class="calc-axis-text" x="' + cx.toFixed(1) + '" y="' + (H - 8) +
+          '" text-anchor="middle">' + esc(pt.label) + '</text>'
+        : '';
+      return '<g class="calc-bar-group' + activeCls + '" data-cibar="' + idx + '">' +
+        '<rect x="' + (cx - slotW / 2).toFixed(1) + '" y="' + padT + '" width="' + slotW.toFixed(1) +
+        '" height="' + plotH + '" fill="transparent"/>' +
+        '<rect class="calc-bar-p" x="' + x.toFixed(1) + '" y="' + yPrin.toFixed(1) +
+        '" width="' + barW.toFixed(1) + '" height="' + hPrin.toFixed(1) + '" fill="var(--accent)" opacity="0.88"/>' +
+        '<rect class="calc-bar-i" x="' + x.toFixed(1) + '" y="' + yTotal.toFixed(1) +
+        '" width="' + barW.toFixed(1) + '" height="' + hInt.toFixed(1) + '" rx="3" fill="var(--ok)"/>' +
+        xLabel +
+        '</g>';
+    }).join('');
+    bodySvg = bars;
+  }else{
+    const n = chartPts.length;
+    const coords = chartPts.map((pt, idx) => {
+      const x = padL + (n > 1 ? (idx / (n - 1)) * plotW : plotW);
+      const yT = yScale(pt.balance);
+      const yP = yScale(pt.principal);
+      return {x, yT, yP, pt};
+    });
+    const baseY = yScale(0);
+    const totalLine = coords.map((c, i) => (i === 0 ? 'M' : 'L') + c.x.toFixed(1) + ',' + c.yT.toFixed(1)).join(' ');
+    const prinLine = coords.map((c, i) => (i === 0 ? 'M' : 'L') + c.x.toFixed(1) + ',' + c.yP.toFixed(1)).join(' ');
+    const areaPath = totalLine +
+      ' L' + coords[coords.length - 1].x.toFixed(1) + ',' + baseY.toFixed(1) +
+      ' L' + coords[0].x.toFixed(1) + ',' + baseY.toFixed(1) + ' Z';
+    const prinAreaPath = prinLine +
+      ' L' + coords[coords.length - 1].x.toFixed(1) + ',' + baseY.toFixed(1) +
+      ' L' + coords[0].x.toFixed(1) + ',' + baseY.toFixed(1) + ' Z';
+
+    const labelStep = Math.max(1, Math.ceil(n / 5));
+    const xLabels = coords.map((c, idx) => {
+      if(idx !== 0 && idx !== n - 1 && idx % labelStep !== 0) return '';
+      const anchor = idx === 0 ? 'start' : (idx === n - 1 ? 'end' : 'middle');
+      return '<text class="calc-axis-text" x="' + c.x.toFixed(1) + '" y="' + (H - 8) +
+        '" text-anchor="' + anchor + '">' + esc(c.pt.label) + '</text>';
+    }).join('');
+
+    const last = coords[coords.length - 1];
+    const dots = coords.length <= 30 ? coords.map(c =>
+      '<circle cx="' + c.x.toFixed(1) + '" cy="' + c.yT.toFixed(1) + '" r="2.6" fill="var(--ok)"/>'
+    ).join('') : '';
+
+    bodySvg =
+      '<defs>' +
+        '<linearGradient id="ciGradTotal" x1="0" y1="0" x2="0" y2="1">' +
+          '<stop offset="0%" stop-color="var(--ok)" stop-opacity="0.34"/>' +
+          '<stop offset="100%" stop-color="var(--ok)" stop-opacity="0.03"/>' +
+        '</linearGradient>' +
+        '<linearGradient id="ciGradPrin" x1="0" y1="0" x2="0" y2="1">' +
+          '<stop offset="0%" stop-color="var(--accent)" stop-opacity="0.22"/>' +
+          '<stop offset="100%" stop-color="var(--accent)" stop-opacity="0.04"/>' +
+        '</linearGradient>' +
+      '</defs>' +
+      '<path d="' + areaPath + '" fill="url(#ciGradTotal)"/>' +
+      '<path d="' + prinAreaPath + '" fill="url(#ciGradPrin)"/>' +
+      '<path class="calc-line-principal" d="' + prinLine + '"/>' +
+      '<path class="calc-line-total" d="' + totalLine + '"/>' +
+      dots +
+      xLabels +
+      '<line id="cihoverline" class="calc-hover-line" x1="' + last.x.toFixed(1) + '" y1="' + padT +
+        '" x2="' + last.x.toFixed(1) + '" y2="' + baseY.toFixed(1) + '"/>' +
+      '<circle id="cihoverring" cx="' + last.x.toFixed(1) + '" cy="' + last.yT.toFixed(1) +
+        '" r="7" fill="var(--ok)" opacity="0.22"/>' +
+      '<circle id="cihoverdot" cx="' + last.x.toFixed(1) + '" cy="' + last.yT.toFixed(1) +
+        '" r="4" fill="var(--ok)" stroke="var(--panel2)" stroke-width="2"/>' +
+      '<rect id="cihoverzone" x="' + padL + '" y="' + padT + '" width="' + plotW +
+        '" height="' + plotH + '" fill="transparent" style="cursor:crosshair"/>';
+  }
+
+  return {
+    points: chartPts,
+    lastPoint: chartPts[chartPts.length - 1],
+    padL, plotW,
+    yScale,
+    svg: '<svg class="calc-chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Compound interest growth chart">' +
+      gridLines.join('') + bodySvg + '</svg>',
+  };
+}
+
+function ciBindChartEvents(chartMeta){
+  const readout = $('cichartreadout');
+  if(!chartMeta || !readout) return;
+  if(ciChartType === 'bar'){
+    const groups = Array.from(document.querySelectorAll('#cichartwrap .calc-bar-group'));
+    const activate = idx => {
+      const pt = chartMeta.points[idx];
+      if(!pt) return;
+      groups.forEach((g, i) => g.classList.toggle('active', i === idx));
+      readout.innerHTML = ciReadoutHtml(pt);
+    };
+    groups.forEach(g => {
+      const idx = Number(g.dataset.cibar);
+      g.addEventListener('mouseenter', () => activate(idx));
+      g.addEventListener('click', () => activate(idx));
+    });
+    const wrap = $('cichartwrap');
+    if(wrap){
+      wrap.addEventListener('mouseleave', () => activate(chartMeta.points.length - 1));
+    }
+    return;
+  }
+
+  const zone = $('cihoverzone');
+  const line = $('cihoverline');
+  const dot = $('cihoverdot');
+  const ring = $('cihoverring');
+  const svg = zone && zone.ownerSVGElement;
+  if(!zone || !line || !dot || !ring || !svg) return;
+
+  const updateAt = clientX => {
+    const rect = svg.getBoundingClientRect();
+    if(!rect.width) return;
+    const svgX = ((clientX - rect.left) / rect.width) * 640;
+    const ratio = Math.max(0, Math.min(1, (svgX - chartMeta.padL) / Math.max(1, chartMeta.plotW)));
+    const idx = Math.round(ratio * (chartMeta.points.length - 1));
+    const pt = chartMeta.points[idx];
+    if(!pt) return;
+    const x = chartMeta.padL + (chartMeta.points.length > 1
+      ? (idx / (chartMeta.points.length - 1)) * chartMeta.plotW
+      : chartMeta.plotW);
+    const y = chartMeta.yScale(pt.balance);
+    line.setAttribute('x1', x.toFixed(1));
+    line.setAttribute('x2', x.toFixed(1));
+    dot.setAttribute('cx', x.toFixed(1));
+    dot.setAttribute('cy', y.toFixed(1));
+    ring.setAttribute('cx', x.toFixed(1));
+    ring.setAttribute('cy', y.toFixed(1));
+    readout.innerHTML = ciReadoutHtml(pt);
+  };
+
+  zone.addEventListener('mousemove', e => updateAt(e.clientX));
+  zone.addEventListener('touchmove', e => {
+    if(e.touches && e.touches[0]) updateAt(e.touches[0].clientX);
+  }, {passive: true});
+  zone.addEventListener('click', e => updateAt(e.clientX));
+  zone.addEventListener('mouseleave', () => {
+    const lastIdx = chartMeta.points.length - 1;
+    const pt = chartMeta.points[lastIdx];
+    const x = chartMeta.padL + chartMeta.plotW;
+    const y = chartMeta.yScale(pt.balance);
+    line.setAttribute('x1', x.toFixed(1));
+    line.setAttribute('x2', x.toFixed(1));
+    dot.setAttribute('cx', x.toFixed(1));
+    dot.setAttribute('cy', y.toFixed(1));
+    ring.setAttribute('cx', x.toFixed(1));
+    ring.setAttribute('cy', y.toFixed(1));
+    readout.innerHTML = ciReadoutHtml(pt);
+  });
+}
+
+function ciExportCsv(){
+  if(!ciLastData || !ciLastData.schedule.length){
+    toast('Enter a non-zero duration to export CSV');
+    return;
+  }
+  const lines = ['Period,Starting Balance,Period Interest,Total Interest,Ending Balance'];
+  ciLastData.schedule.forEach(r => {
+    lines.push([
+      '"' + String(r.label).replace(/"/g, '""') + '"',
+      r.startBalance.toFixed(2),
+      r.periodInterest.toFixed(2),
+      r.cumInterest.toFixed(2),
+      r.balance.toFixed(2),
+    ].join(','));
+  });
+  const url = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], {type: 'text/csv;charset=utf-8'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'compound-interest-' + ciLastData.duration + '-' + ciLastData.unit + '.csv';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast('Schedule exported as CSV', true);
+}
+
+function ciFormatAmountStr(raw){
+  let cleaned = String(raw || '').replace(/[^\d.]/g, '');
+  const dot = cleaned.indexOf('.');
+  if(dot !== -1){
+    cleaned = cleaned.slice(0, dot + 1) + cleaned.slice(dot + 1).replace(/\./g, '');
+  }
+  if(!cleaned) return '';
+  const parts = cleaned.split('.');
+  const intPart = parts[0].replace(/^0+(?=\d)/, '');
+  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return parts.length > 1 ? (formattedInt + '.' + parts[1]) : formattedInt;
+}
+
+function ciSyncAmountInput(el){
+  if(!el) return;
+  const oldVal = el.value;
+  const sel = typeof el.selectionStart === 'number' ? el.selectionStart : oldVal.length;
+  const nonCommasBefore = oldVal.slice(0, sel).replace(/[^\d.]/g, '').length;
+  const formatted = ciFormatAmountStr(oldVal);
+  if(formatted !== oldVal){
+    el.value = formatted;
+    if(document.activeElement === el && typeof el.setSelectionRange === 'function'){
+      let pos = 0, seen = 0;
+      while(pos < formatted.length && seen < nonCommasBefore){
+        if(formatted[pos] !== ',') seen++;
+        pos++;
+      }
+      el.setSelectionRange(pos, pos);
+    }
+  }
+}
+
+function ciParseAmount(raw){
+  const clean = String(raw || '').replace(/,/g, '').trim();
+  if(!clean || clean === '.' || !/^\d*(\.\d*)?$/.test(clean)) return NaN;
+  return Number(clean);
+}
+
+function renderCalculator(){
+  const amountEl = $('ciamount'), rateEl = $('cirate'), durEl = $('ciduration');
+  const box = $('ciresult'), badge = $('cibadge'), sub = $('cisubtitle');
+  if(!amountEl || !rateEl || !durEl || !box) return;
+
+  ciSyncAmountInput(amountEl);
+
+  if($('ciunits')){
+    $('ciunits').querySelectorAll('[data-ciunit]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.ciunit === ciUnit);
+    });
+  }
+
+  const rawAmt = amountEl.value.trim();
+  const rawRate = rateEl.value.trim();
+  const rawDur = durEl.value.trim();
+  if(!rawAmt || rawAmt === '.' || !rawRate || !rawDur){
+    ciLastSummary = '';
+    ciLastData = null;
+    if($('cicsv')) $('cicsv').disabled = true;
+    if(badge){ badge.textContent = 'Waiting'; badge.className = 'badge selected'; }
+    if(sub) sub.textContent = 'Enter amount, rate per year, and duration.';
+    box.innerHTML = '<div class="empty">Enter amount, annual rate, and duration to see the growth graph and schedule.</div>';
+    return;
+  }
+
+  const principal = ciParseAmount(rawAmt);
+  const rate = Number(rawRate);
+  const duration = Number(rawDur);
+
+  if(!Number.isFinite(principal) || !Number.isFinite(rate) || !Number.isFinite(duration) ||
+      principal < 0 || rate < 0 || duration < 0){
+    ciLastSummary = '';
+    ciLastData = null;
+    if($('cicsv')) $('cicsv').disabled = true;
+    if(badge){ badge.textContent = 'Invalid'; badge.className = 'badge private'; }
+    if(sub) sub.textContent = 'All inputs must be non-negative numbers.';
+    box.innerHTML = '<div class="empty">Please enter valid non-negative numbers for amount, rate, and duration.</div>';
+    return;
+  }
+
+  const years = ciDurationToYears(duration, ciUnit);
+  const total = principal * Math.pow(1 + rate / 100, years);
+  if(!Number.isFinite(total)){
+    ciLastSummary = '';
+    ciLastData = null;
+    if($('cicsv')) $('cicsv').disabled = true;
+    if(badge){ badge.textContent = 'Overflow'; badge.className = 'badge private'; }
+    if(sub) sub.textContent = 'Values are too large to compute.';
+    box.innerHTML = '<div class="empty">Result exceeds JavaScript numeric range. Reduce rate or duration.</div>';
+    return;
+  }
+
+  const interest = total - principal;
+  const growthPct = principal > 0 ? (interest / principal) * 100 : 0;
+  const multiple = principal > 0 ? (total / principal) : 1;
+  const principalPct = total > 0 ? (principal / total) * 100 : 100;
+  const interestPct = total > 0 ? Math.max(0, 100 - principalPct) : 0;
+  const yearsLabel = Number.isInteger(years) ? String(years) : years.toFixed(4).replace(/\.?0+$/, '');
+  const durText = duration + ' ' + ciUnitLabel(ciUnit, duration);
+
+  if(badge){ badge.textContent = 'Calculated'; badge.className = 'badge public'; }
+  if(sub) sub.textContent = durText + ' (' + yearsLabel + ' yr' + (years === 1 ? '' : 's') + ') at ' + rate + '% / year';
+
+  ciLastSummary =
+    'Amount: ' + ciFmtNum(principal) + '\n' +
+    'Rate: ' + rate + '% / year\n' +
+    'Duration: ' + durText + ' (' + yearsLabel + ' years)\n' +
+    'Compound Interest: ' + ciFmtNum(interest) + ' (+' + growthPct.toFixed(2) + '%)\n' +
+    'Total Amount: ' + ciFmtNum(total);
+
+  const schedule = ciBuildSchedule(principal, rate, duration, ciUnit);
+  ciLastData = {principal, rate, duration, unit: ciUnit, total, interest, schedule};
+  if($('cicsv')) $('cicsv').disabled = !schedule.length;
+
+  const chart = ciRenderChartSvg(principal, total, schedule);
+  const tableHtml = schedule.length ? (
+    '<div class="calc-table-wrap"><table class="calc-table">' +
+    '<thead><tr><th>Period</th><th>Starting</th><th>Period Interest</th><th>Total Interest</th><th>Balance</th></tr></thead>' +
+    '<tbody>' + schedule.map(r =>
+      '<tr><td>' + esc(r.label) + '</td><td>' + esc(ciFmtNum(r.startBalance)) +
+      '</td><td>+' + esc(ciFmtNum(r.periodInterest)) +
+      '</td><td>+' + esc(ciFmtNum(r.cumInterest)) + '</td><td><b>' + esc(ciFmtNum(r.balance)) + '</b></td></tr>'
+    ).join('') + '</tbody></table></div>'
+  ) : '';
+
+  box.innerHTML =
+    '<div class="calc-hero">' +
+      '<div class="calc-hero-top">' +
+        '<div class="calc-hero-label">Total Maturity Amount</div>' +
+        '<span class="calc-mult-pill">' + esc(multiple.toFixed(2)) + '×</span>' +
+      '</div>' +
+      '<div class="calc-hero-value">' + esc(ciFmtNum(total)) + '</div>' +
+      '<div class="calc-hero-sub">+' + esc(ciFmtNum(interest)) + ' interest (+' + esc(growthPct.toFixed(2)) + '% total return)</div>' +
+    '</div>' +
+    '<div class="calc-stats">' +
+      '<div class="calc-stat"><small>Principal</small><b>' + esc(ciFmtNum(principal)) + '</b></div>' +
+      '<div class="calc-stat accent"><small>Compound Interest</small><b>' + esc(ciFmtNum(interest)) + '</b></div>' +
+      '<div class="calc-stat"><small>Rate / Year</small><b>' + esc(String(rate)) + '%</b></div>' +
+      '<div class="calc-stat"><small>Duration</small><b>' + esc(durText) + '</b></div>' +
+    '</div>' +
+    '<div class="calc-chart-card">' +
+      '<div class="calc-chart-head">' +
+        '<div class="calc-chart-title">' +
+          '<b>Growth Projection</b>' +
+          '<div class="calc-legend">' +
+            '<span><i class="calc-dot principal"></i>Principal</span>' +
+            '<span><i class="calc-dot interest"></i>Interest / Total</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="seg-tabs calc-chart-tabs" id="cicharttabs">' +
+          '<button type="button" class="seg-tab' + (ciChartType === 'area' ? ' active' : '') + '" data-cichart="area">Curve</button>' +
+          '<button type="button" class="seg-tab' + (ciChartType === 'bar' ? ' active' : '') + '" data-cichart="bar">Bars</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="calc-readout" id="cichartreadout">' + ciReadoutHtml(chart.lastPoint) + '</div>' +
+      '<div class="calc-chart-wrap" id="cichartwrap">' + chart.svg + '</div>' +
+    '</div>' +
+    '<div class="calc-split">' +
+      '<div class="calc-split-head">' +
+        '<span><i class="calc-dot principal"></i>Principal: ' + esc(principalPct.toFixed(1)) + '%</span>' +
+        '<span><i class="calc-dot interest"></i>Interest: ' + esc(interestPct.toFixed(1)) + '%</span>' +
+      '</div>' +
+      '<div class="calc-split-bar">' +
+        '<div class="calc-split-principal" style="width:' + principalPct.toFixed(2) + '%"></div>' +
+        '<div class="calc-split-interest" style="width:' + interestPct.toFixed(2) + '%"></div>' +
+      '</div>' +
+    '</div>' +
+    tableHtml;
+
+  const chartTabs = $('cicharttabs');
+  if(chartTabs){
+    chartTabs.onclick = e => {
+      const btn = e.target.closest('[data-cichart]');
+      if(!btn) return;
+      ciChartType = btn.dataset.cichart === 'bar' ? 'bar' : 'area';
+      renderCalculator();
+    };
+  }
+  ciBindChartEvents(chart);
+}
+
+if($('cicsv')) $('cicsv').onclick = ciExportCsv;
+
+if($('ciunits')) $('ciunits').onclick = e => {
+  const btn = e.target.closest('[data-ciunit]');
+  if(!btn) return;
+  ciUnit = btn.dataset.ciunit;
+  renderCalculator();
+};
+['ciamount', 'cirate', 'ciduration'].forEach(id => {
+  if($(id)){
+    $(id).addEventListener('input', renderCalculator);
+    $(id).addEventListener('keydown', e => {
+      if(e.key === 'Enter'){ e.preventDefault(); renderCalculator(); }
+    });
+  }
+});
+if($('cicalcbtn')) $('cicalcbtn').onclick = renderCalculator;
+if($('cicopy')) $('cicopy').onclick = () => {
+  if(!ciLastSummary){ toast('Enter valid values first'); return; }
+  copyText(ciLastSummary, $('cicopy'), '✓ Result copied');
+};
+if($('cireset')) $('cireset').onclick = () => {
+  if($('ciamount')) $('ciamount').value = '';
+  if($('cirate')) $('cirate').value = '';
+  if($('ciduration')) $('ciduration').value = '';
+  ciUnit = 'year';
+  renderCalculator();
+  if($('ciamount')) $('ciamount').focus();
+};
+
 renderQualities();
 renderDlInfo();
 setDlMainTab(dlMainTab);
 syncDlMainTabsDisabled();
+renderCalculator();
 applyMode(activeMode, false);
 poll();

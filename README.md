@@ -21,7 +21,7 @@ Run LanX on your computers, connect devices over the LAN (or pair a phone by sca
 - **Parallel chunked transfers & SHA-256 verification** — files larger than 1 MB are transferred in up to 6 parallel 256 KB chunks and checksum-verified with SHA-256 before being finalized.
 - **Built-in QR code phone pairing** — generate an SVG QR code (Versions 1–15, ECC Level L) so phones on the same Wi-Fi can join from their browser with one scan.
 - **Network chat** — real-time messaging across connected peers.
-- **Swappable UI: LAN P2P ↔ Link Downloader** — switch modes from the header, paste a social-media or direct media link, and save it as **MP3 / MP4 / MKV** into your Downloads folder. Uses optional `yt-dlp` + `ffmpeg`; the core stays zero-dependency.
+- **Swappable UI: LAN P2P ↔ Link Downloader ↔ Calculator** — switch modes from the header: share files over LAN, download social-media/direct media links as **MP3 / MP4 / MKV** (using optional `yt-dlp` + `ffmpeg`), or use the built-in **Compound Interest Calculator** with interactive growth graphs.
 - **Peer sharing & token links** — LAN auto-discovery (UDP), manual peer bootstrap (`POST /api/peer/add`), and token-gated public file links (`/public/file?...token=...`, optionally behind a reverse proxy or VPN).
 - **No login required** — download, run, and use the UI directly (no admin unlock step).
 - **Optional passcode isolation** — devices using a different passcode cannot complete peer handshake/access passcode-protected peer sharing.
@@ -121,6 +121,11 @@ No login/unlock is required to use the local UI.
 4. Switch to **Output format** to pick **MP3** (audio), **MP4**, or **MKV** and a quality tier — each quality box displays its estimated file size (`~…`) when link metadata is available. Click **Download** to start; progress, speed, and ETA update live and running jobs can be cancelled.
 5. Every download — **video**, **audio**, **thumbnail**, **title (`.txt`)**, or **description (`.txt`)** — is recorded in the right-hand **Downloads** history rail (persisted across restarts, with search and **All / Active / Done** filters, and a **Clear history** button). Clicking any history record opens a **preview/download popup** (play video/audio inline, view thumbnail, copy text, or click **Download** to save again); clicking the separate **Details** button on a row shows its full metadata card.
 6. Media files are saved into the configured **Downloads folder** (change it with the folder button) and also appear under **Saved downloads** in LAN P2P mode.
+
+### 7. Compound Interest Calculator mode
+1. Click **Calculator** in the header switcher to open the Compound Interest Calculator (available on both host and connected phone/browser sessions).
+2. Enter **Amount (Principal)** (auto-formatted with thousand-separator commas while typing), **Rate (% per year)**, and **Duration** in **Days**, **Months**, or **Years** (`A = P × (1 + r / 100)^t`, `1 year = 12 months = 365 days`).
+3. Inspect live **Total Maturity Amount**, **Compound Interest**, growth multiple, Principal vs. Interest split, interactive **Curve** / **Bars** SVG growth chart (hover or tap points for period values), and the period-by-period breakdown table—with one-click **Copy result** and **CSV** export.
 
 Notes: only public `http(s)` links are accepted — private/loopback/LAN addresses are rejected to prevent local-network probing. LanX passes the URL to `yt-dlp` as a single argument with config files ignored. Downloading content may be subject to the source site's terms of use; only download material you are allowed to save. Site support and available qualities depend on the installed `yt-dlp` version (some sites may require additional JS runtime or login cookies).
 

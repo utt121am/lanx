@@ -146,6 +146,10 @@ class TestLanXSecurityAndMesh(unittest.TestCase):
         self.assertNotIn("'unsafe-inline'", csp.split("script-src")[1].split(";")[0])
         self.assertIn(b'<link rel="stylesheet" href="/style.css">', html_bytes)
         self.assertIn(b'<script src="/app.js"></script>', html_bytes)
+        self.assertIn(b'data-mode="calculator"', html_bytes)
+        self.assertIn(b'id="mode-calculator"', html_bytes)
+        for field_id in (b'id="ciamount"', b'id="cirate"', b'id="ciduration"', b'id="ciunits"', b'id="cicsv"'):
+            self.assertIn(field_id, html_bytes)
 
         st_css, hdrs_css, css_bytes = http_req(self.state_a.port, "GET", "/style.css")
         self.assertEqual(st_css, 200)
@@ -156,6 +160,8 @@ class TestLanXSecurityAndMesh(unittest.TestCase):
         self.assertEqual(st_js, 200)
         self.assertIn("javascript", hdrs_js.get("Content-Type", ""))
         self.assertNotIn(b"S.settings.passcode", js_bytes)
+        self.assertIn(b"renderCalculator", js_bytes)
+        self.assertIn(b"ciRenderChartSvg", js_bytes)
 
         st_xs, _, _ = http_req(self.state_a.port, "GET", "/app.js", headers={"Sec-Fetch-Site": "cross-site"})
         self.assertEqual(st_xs, 403)

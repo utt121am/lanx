@@ -22,6 +22,7 @@ LanX is a zero-dependency, peer-to-peer LAN file-sharing and chat application bu
 
 ## Recent Changes (UI & Backend)
 
+- **Compound Interest Calculator mode**: Added a third **Calculator** tab to `#modeswitch` (`#mode-calculator`) accepting **Amount (Principal)** (with live thousand-separator comma formatting), **Rate (% per year)**, and **Duration** in **Days / Months / Years**. Displays live maturity value, compound interest, growth multiple, Principal vs. Interest split, an interactive SVG **Curve / Bars** growth chart with hover/touch readout, a period-by-period schedule, summary copy, and **CSV** export.
 - **Downloader workspace, tabs & full history**: Separated the main Link Downloader form into **Details** (first) and **Output format** tabs (disabled while loading), added per-quality estimated file sizes (`~…`), a large **Download thumbnail** button beneath thumbnails, automatic `--write-info-json` metadata enrichment, and persistent history for all downloads (video, audio, thumbnail, title, and description). Clicking a history record opens an inline preview/download popup (`#previewmodal`) instead of re-downloading immediately, while a separate **Details** toggle opens its metadata card.
 - **Richer link metadata**: `probe()` returns description, channel, source, available heights, and per-format/quality byte size estimates (`sizes`); thumbnails are served through a same-origin, SSRF-checked proxy endpoint so CSP remains strict.
 - **Downloader fixes**: `probe()` reports a missing yt-dlp clearly, MP3 "Best" uses yt-dlp's best-quality selector, and cancelled jobs can no longer be flipped back to downloading/done by late progress lines.
@@ -196,7 +197,12 @@ Implemented in [MainActivity.java](file:///home/uttamnayek/Work_uttam/LanX/andro
 
 ## Link Downloader Mode
 
-The header has a two-way **LAN P2P / Downloader** switch (`#modeswitch`). It swaps the entire main view between the P2P dashboard (`#mode-p2p`) and the link downloader (`#mode-downloader`); the choice is persisted in `localStorage` (`lanx-mode`). No P2P state is changed by switching modes — discovery, gossip and connections keep running in the background.
+The header has a three-way **LAN P2P / Downloader / Calculator** switch (`#modeswitch`). It swaps the main view between the P2P dashboard (`#mode-p2p`), the link downloader (`#mode-downloader`), and the compound interest calculator (`#mode-calculator`); the choice is persisted in `localStorage` (`lanx-mode`). No P2P state is changed by switching modes — discovery, gossip and connections keep running in the background.
+
+### Compound Interest Calculator (`#mode-calculator`)
+- **Inputs:** **Amount (Principal)** (`#ciamount`, live comma-grouped decimal input), **Rate (% per year)** (`#cirate`), and **Duration** (`#ciduration`) with **Days / Months / Years** unit tabs (`#ciunits`).
+- **Formula:** Annual compounding `A = P × (1 + r / 100)^t` with `1 year = 12 months = 365 days`.
+- **Visualizations & Export:** Live KPI cards (Total Maturity Amount, growth multiple, Principal, Compound Interest), Principal vs. Interest composition bar, an interactive pure-SVG **Growth Projection** chart (**Curve** area chart with hover/touch crosshair and **Bars** stacked chart), a period-by-period schedule table, **Copy result**, and **CSV** schedule export (`ciExportCsv()`). Available to both host and phone sessions with zero external dependencies.
 
 ### Optional tools
 LanX core remains dependency-free. `lanx_core/downloader.py` only shells out when the two optional tools are present:

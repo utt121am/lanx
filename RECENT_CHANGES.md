@@ -1,5 +1,11 @@
 # Recent Changes
 
+## 2026-12 (Compound Interest Calculator mode with interactive SVG graph)
+- Added a **Calculator** mode to the header switcher (`#modeswitch`: **LAN P2P** / **Downloader** / **Calculator**), persisted in `localStorage` (`lanx-mode`) and accessible on both host and client sessions.
+- Built a focused Compound Interest Calculator (`#mode-calculator`) taking **Amount (Principal)** (with live thousand-separator comma formatting and cursor preservation), **Rate (% per year)**, and **Duration** in **Days / Months / Years** (`A = P × (1 + r / 100)^t`, `1 year = 12 months = 365 days`).
+- Added a live **Analysis & Growth** panel featuring maturity hero card & growth multiple badge, 4 KPI cards, Principal vs. Interest split bar, an interactive zero-dependency SVG **Growth Projection** graph (**Curve** area chart with hover/touch crosshair + **Bars** stacked chart), period-by-period schedule table, **Copy result**, and **CSV** export.
+- Verification: `py_compile`, `node --check`, and 23 unit/integration tests pass.
+
 ## 2026-12 (Downloader UI polish: tabs, size estimates, thumbnails & popup history)
 - Replaced plain source names with recognisable inline SVG brand badges/logos (YouTube, Facebook, Instagram, TikTok, X, Reddit, SoundCloud, Spotify, Telegram, …) in previews, history rows and details.
 - Separated the main Link Downloader panel into **Details** (first) and **Output format** tabs, disabling both tabs during initial load, link probing, and download start.
