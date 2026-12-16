@@ -22,6 +22,10 @@ LanX is a zero-dependency, peer-to-peer LAN file-sharing and chat application bu
 
 ## Recent Changes (UI & Backend)
 
+- **Downloader workspace, tabs & full history**: Separated the main Link Downloader form into **Details** (first) and **Output format** tabs (disabled while loading), added per-quality estimated file sizes (`~…`), a large **Download thumbnail** button beneath thumbnails, automatic `--write-info-json` metadata enrichment, and persistent history for all downloads (video, audio, thumbnail, title, and description). Clicking a history record opens an inline preview/download popup (`#previewmodal`) instead of re-downloading immediately, while a separate **Details** toggle opens its metadata card.
+- **Richer link metadata**: `probe()` returns description, channel, source, available heights, and per-format/quality byte size estimates (`sizes`); thumbnails are served through a same-origin, SSRF-checked proxy endpoint so CSP remains strict.
+- **Downloader fixes**: `probe()` reports a missing yt-dlp clearly, MP3 "Best" uses yt-dlp's best-quality selector, and cancelled jobs can no longer be flipped back to downloading/done by late progress lines.
+
 - **Compact aligned layout**: Reduced outer side padding on header/main/panels and standardized row, toolbar, and control heights across desktop and mobile.
 - **Search & file-type filtering**: Added live search (by filename, sender, or `#tag`) and type filter (**Photos, Videos, Documents, Text, Audio, Archives, Other**) across Private, Public, and Received tabs.
 - **File pinning & searchable tags**: Added pin toggle (`POST /api/file/meta`, pinned files sort first) and tag manager modal (`#tagmodal`, single **Save** action, live search across existing tags, up to 8 tags per file) plus clickable `#tag` suggestions under the search bar.
@@ -205,11 +209,12 @@ LanX core remains dependency-free. `lanx_core/downloader.py` only shells out whe
 `capabilities()` caches detection for 30 seconds and reports versions plus an install hint to the UI. Missing tools produce an explicit error instead of a silent failure; LAN P2P is completely unaffected.
 
 ### Flow
-1. `POST /api/downloader/probe` → `downloader.probe()` runs yt-dlp with `--dump-single-json --skip-download` (60 s timeout) and returns title, duration, thumbnail, extractor and a short format list.
-2. `POST /api/downloader/start` → `downloader.start()` validates the URL and format, creates a job and starts a background thread.
-3. The thread runs yt-dlp with `--ignore-config --no-playlist --restrict-filenames --no-part` and a custom `--progress-template`, updating the job (`downloading` → `processing` → `done`/`failed`/`cancelled`). Output goes to a private `tempfile.mkdtemp()` directory.
-4. `--remux-video`/`--merge-output-format` request the container directly; `_ensure_format()` uses ffmpeg as a fallback so the final extension always matches MP3/MP4/MKV. The file is moved to `state.downloads_dir` via `unique_path()` and appended to `state.downloads` (so it appears under Saved downloads in LAN mode).
-5. `GET /api/state` includes `downloader: {capabilities, jobs, downloads_dir}`; `POST /api/downloader/cancel` terminates the subprocess; `POST /api/downloader/clear` drops finished jobs.
+1. `POST /api/downloader/probe` → `downloader.probe()` runs yt-dlp with `--dump-single-json --skip-download` (60 s timeout) and returns title, description, channel, duration, thumbnail, source, extractor, webpage URL, available qualities, and per-format/quality byte size estimates (`sizes`).
+2. `POST /api/downloader/start` → `downloader.start()` validates the URL, format, and quality, creates a job and starts a background thread.
+3. The thread runs yt-dlp with `--ignore-config --no-playlist --restrict-filenames --no-part --write-info-json` and a custom `--progress-template`, updating the job (`downloading` → `processing` → `done`/`failed`/`cancelled`). Output goes to a private `tempfile.mkdtemp()` directory; `_apply_info_json()` fills missing title/description/thumbnail/channel/duration/source if the link was not probed beforehand.
+4. `--remux-video`/`--merge-output-format` request the container directly; `_ensure_format()` uses ffmpeg as a fallback so the final extension always matches MP3/MP4/MKV. The file is moved to `state.downloads_dir` via `unique_path()` and appended to `state.downloads` (so it appears under Saved downloads in LAN mode). MP3 "Best" uses yt-dlp's `0` (best available) rather than a fixed bitrate.
+5. `GET /api/state` includes `downloader: {capabilities, jobs, history, downloads_dir}`. Finished jobs and asset downloads (`POST /api/downloader/history/record` for thumbnail, title `.txt`, or description `.txt`) are saved to `state.downloader_history` so history survives restarts. `GET /api/downloader/file?id=...` serves completed downloaded files (`?inline=1` for in-popup playback, default `attachment` for downloading); `POST /api/downloader/cancel` terminates the subprocess; `POST /api/downloader/clear` drops finished jobs; `POST /api/downloader/history/clear` clears persisted history.
+6. The main downloader panel separates **Details** (first) and **Output format** tabs (both disabled during initial boot, probing, and download start), displays estimated file sizes in each quality box, and shows a large thumbnail preview with a **Download thumbnail** button plus copy/save-as-`.txt` actions for title and description. The right-hand **Downloads** rail lists active jobs and saved history with search and **All / Active / Done** filters; clicking a record opens a popup (`#previewmodal`) to play video/audio inline, view the thumbnail, or copy/download the asset, while clicking **Details** toggles its metadata card. Thumbnails are proxied through `GET /api/downloader/thumbnail?url=...&download=1` (same-origin, SSRF-checked, redirect-revalidated, 4 MB cap and 1-hour cache) so the existing `img-src 'self'` CSP stays intact.
 
 ### Hardening
 - Only `http://`/`https://` URLs are accepted. `safe_url()` resolves the host and rejects loopback, private, link-local, reserved, multicast and unspecified IPs (basic SSRF protection). The URL is passed as a single argv element — never through a shell — and `--ignore-config` prevents user config files from adding `--exec` hooks.
@@ -272,10 +277,13 @@ LanX core remains dependency-free. `lanx_core/downloader.py` only shells out whe
   - `GET /api/autostart/status`, `POST /api/autostart` (host) — query or toggle login autostart (`lanx_core/autostart.py`)
 
  - **Link Downloader** (host; optional tools):
-   - `GET /api/downloader/status` — tool availability, versions, recent jobs, downloads dir
-   - `POST /api/downloader/probe` — `{"url": ...}` → title/duration/thumbnail/extractor/formats
-   - `POST /api/downloader/start` — `{"url": ..., "format": "mp3|mp4|mkv", "name"?: ...}` → job
+   - `GET /api/downloader/status` — tool availability, versions, recent jobs, history, downloads dir
+   - `GET /api/downloader/thumbnail?url=...&download=1` — proxied thumbnail (same-origin image / attachment)
+   - `GET /api/downloader/file?id=...&inline=1` — serve completed downloaded video/audio file (`inline=1` for modal playback, attachment by default)
+   - `POST /api/downloader/probe` — `{"url": ...}` → title/description/channel/duration/thumbnail/source/extractor/webpage_url/formats/qualities/sizes
+   - `POST /api/downloader/start` — `{"url": ..., "format": "mp3|mp4|mkv", "quality"?: ..., "name"?: ..., "meta"?: {...}}` → job
    - `POST /api/downloader/cancel` — `{"id": ...}`; `POST /api/downloader/clear` — forget finished jobs
+   - `POST /api/downloader/history/record` — record thumbnail/title/description downloads into persisted history; `POST /api/downloader/history/clear` — clear saved history
 
 ### Download Portal (`4444`)
 - `GET /`, `/index.html`, `/style.css`, `/portal.js`
@@ -329,10 +337,10 @@ State is serialized inside `AppState._save_lock` / `AppState.lock` via `json.dum
 - `device_id`, `session_key`, `admin_secret` (legacy/internal), `name`, `auth` (PBKDF2/SHA-256 digest, never plaintext passcode), `downloads_dir` (preserved across restarts once saved)
 - `network_mode`, `public_host`, `wan_profile` (persisted state fields)
 - `connections`, `peer_keys` (hex pairwise DH keys), `known`, `adj`
-- `files` (includes `share_token`, `pinned`, `tags`), `catalog` (no `share_token`), `deleted`, `hidden`, `local_meta` (per-user pin/tag overrides for received files), `clients`, `downloads`, `chat` (last 100 messages)
+- `files` (includes `share_token`, `pinned`, `tags`), `catalog` (no `share_token`), `deleted`, `hidden`, `local_meta` (per-user pin/tag overrides for received files), `clients`, `downloads`, `downloader_history` (last 60 finished link/asset downloads), `chat` (last 100 messages)
 
 ### Implementation notes
-- Downloader jobs (`yt-dlp`) live in memory only (not in `.lanx_state.json`); completed files are appended to `state.downloads` so they survive restarts under **Saved downloads**.
+- Active downloader jobs (`yt-dlp`) live in memory only, while finished link and asset downloads are persisted in `state.downloader_history` (up to 60 entries) and completed media files are also appended to `state.downloads` under **Saved downloads**.
 - **Not implemented yet (recommended next):**
   - Native HTTPS/TLS option (currently rely on reverse proxy/VPN).
   - Optional link expiry/revocation/one-time download limits for `/public/file` tokens.

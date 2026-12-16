@@ -115,11 +115,12 @@ To share a file via direct URL, set its visibility to **Public** (or **Selected*
 No login/unlock is required to use the local UI.
 
 ### 6. Link Downloader mode (social-media link → MP3 / MP4 / MKV)
-1. In the header, click **Downloader** to swap the whole UI from LAN P2P to the downloader (click **LAN P2P** to swap back). The choice is remembered in your browser.
+1. On the host computer, click **Downloader** in the header to swap from LAN P2P to the downloader (click **LAN P2P** to swap back). The choice is remembered in your browser; the mode is disabled for phones/peer sessions because downloads run on the host.
 2. Install `yt-dlp` and `ffmpeg` once on the computer running LanX, then restart LanX. The banner at the top of the downloader tells you whether the tools were detected.
-3. Paste a link from a video/photo site (or a direct `http(s)` media URL). Optionally click the search button to read the title/duration/available formats.
-4. Pick **MP3** (audio), **MP4**, or **MKV**, then click **Download**. Progress, speed and ETA update live; a running job can be cancelled.
-5. Files are saved into the configured **Downloads folder** (change it with the folder button) and also appear under **Saved downloads** in LAN P2P mode. Use **Copy path** on a finished job to get the exact location.
+3. Paste a link from a video/photo site (or a direct `http(s)` media URL) and click the search button to inspect it. The main panel separates **Details** (first tab) and **Output format** (both disabled while loading): **Details** shows the source logo, title, channel, duration, description, a large thumbnail preview with a **Download thumbnail** button, and copy / `.txt` download buttons for title and description.
+4. Switch to **Output format** to pick **MP3** (audio), **MP4**, or **MKV** and a quality tier — each quality box displays its estimated file size (`~…`) when link metadata is available. Click **Download** to start; progress, speed, and ETA update live and running jobs can be cancelled.
+5. Every download — **video**, **audio**, **thumbnail**, **title (`.txt`)**, or **description (`.txt`)** — is recorded in the right-hand **Downloads** history rail (persisted across restarts, with search and **All / Active / Done** filters, and a **Clear history** button). Clicking any history record opens a **preview/download popup** (play video/audio inline, view thumbnail, copy text, or click **Download** to save again); clicking the separate **Details** button on a row shows its full metadata card.
+6. Media files are saved into the configured **Downloads folder** (change it with the folder button) and also appear under **Saved downloads** in LAN P2P mode.
 
 Notes: only public `http(s)` links are accepted — private/loopback/LAN addresses are rejected to prevent local-network probing. LanX passes the URL to `yt-dlp` as a single argument with config files ignored. Downloading content may be subject to the source site's terms of use; only download material you are allowed to save. Site support and available qualities depend on the installed `yt-dlp` version (some sites may require additional JS runtime or login cookies).
 

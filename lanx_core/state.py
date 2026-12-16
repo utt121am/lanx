@@ -56,6 +56,7 @@ class AppState:
         self.local_meta = {}     # user id -> {file id -> {pinned, tags}}
         self.clients = {}        # QR-paired browser users
         self.downloads = []
+        self.downloader_history = []
         self.download_jobs = {}
         self.qr_tokens = {}
         self.seen_nonces = {}    # (scope, sender, nonce) -> expiry ts
@@ -133,6 +134,10 @@ class AppState:
         }
         self.clients = saved.get("clients", {})
         self.downloads = saved.get("downloads", [])
+        saved_history = saved.get("downloader_history", [])
+        self.downloader_history = [
+            dict(item) for item in saved_history[:60] if isinstance(item, dict)
+        ] if isinstance(saved_history, list) else []
         self.chat = saved.get("chat", [])[-100:]
 
     def save(self):
@@ -155,6 +160,7 @@ class AppState:
                     "hidden": {k: sorted(v) for k, v in self.hidden.items()},
                     "local_meta": self.local_meta,
                     "clients": self.clients, "downloads": self.downloads,
+                    "downloader_history": self.downloader_history[:60],
                     "chat": self.chat[-100:],
                 })
             save_raw(self.state_path, payload)

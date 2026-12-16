@@ -2,6 +2,7 @@
 
 import hmac
 import json
+import mimetypes
 import os
 import re
 import secrets
@@ -1439,6 +1440,45 @@ class LanXHandler(BaseHTTPRequestHandler):
     def _get_downloader_status(self, parsed):
         self._respond(200, {"ok": True, **downloader.status(self.state)})
 
+    def _get_downloader_thumbnail(self, parsed):
+        url = parse_qs(parsed.query).get("url", [""])[0]
+        try:
+            data, content_type = downloader.thumbnail_bytes(url)
+        except Exception as exc:
+            self._respond(400, {"error": str(exc)})
+            return
+        headers = {}
+        if parse_qs(parsed.query).get("download", [""])[0] == "1":
+            headers["Content-Disposition"] = 'attachment; filename="thumbnail"'
+        self._respond(200, data, content_type, headers)
+
+    def _get_downloader_file(self, parsed):
+        _, role = self._session()
+        if role != "host":
+            self._respond(403, {"error": "host access required"})
+            return
+        query = parse_qs(parsed.query)
+        jid = query.get("id", [""])[0]
+        inline = query.get("inline", [""])[0] == "1"
+        path, filename = downloader.downloaded_file(self.state, jid)
+        if not path:
+            self._respond(404, {"error": "downloaded file not found"})
+            return
+        ext = os.path.splitext(filename)[1].lower()
+        ctype = {".mp4": "video/mp4", ".mkv": "video/x-matroska", ".mp3": "audio/mpeg"}.get(
+            ext, mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        )
+        disposition = "inline" if inline else "attachment"
+        self._send_download_headers(os.path.getsize(path), filename, ctype, disposition)
+        if self.command == "HEAD":
+            return
+        try:
+            with open(path, "rb") as handle:
+                for block in iter(lambda: handle.read(CHUNK_SIZE), b""):
+                    self.wfile.write(block)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            self.close_connection = True
+
     def _post_downloader_probe(self, parsed, body, uid, role):
         try:
             info = downloader.probe(body.get("url", ""))
@@ -1449,10 +1489,12 @@ class LanXHandler(BaseHTTPRequestHandler):
 
     def _post_downloader_start(self, parsed, body, uid, role):
         try:
+            meta = body.get("meta") if isinstance(body.get("meta"), dict) else {}
             job = downloader.start(
                 self.state, body.get("url", ""),
                 body.get("format", "mp4"), str(body.get("name", "") or ""),
-                str(body.get("extractor", "") or ""), body.get("quality", "best"))
+                str(body.get("extractor", "") or ""), body.get("quality", "best"),
+                meta=meta)
         except Exception as exc:
             self._respond(400, {"error": str(exc)})
             return
@@ -1466,6 +1508,30 @@ class LanXHandler(BaseHTTPRequestHandler):
     def _post_downloader_clear(self, parsed, body, uid, role):
         downloader.clear()
         self._respond(200, {"ok": True})
+
+    def _post_downloader_clear_history(self, parsed, body, uid, role):
+        downloader.clear_history(self.state)
+        self._respond(200, {"ok": True})
+
+    def _post_downloader_record_history(self, parsed, body, uid, role):
+        try:
+            dur = body.get("duration")
+            entry = downloader.record_asset(
+                self.state,
+                raw_url=str(body.get("url", "") or ""),
+                kind=str(body.get("kind", "") or ""),
+                title=str(body.get("title", "") or ""),
+                description=str(body.get("description", "") or ""),
+                thumbnail=str(body.get("thumbnail", "") or ""),
+                source=str(body.get("source", "") or ""),
+                channel=str(body.get("channel", "") or ""),
+                duration=dur if isinstance(dur, (int, float)) else None,
+                webpage_url=str(body.get("webpage_url", "") or ""),
+            )
+        except Exception as exc:
+            self._respond(400, {"error": str(exc)})
+            return
+        self._respond(200, {"ok": True, "entry": entry})
 
 
 _GET_ROUTES = {
@@ -1484,6 +1550,8 @@ _GET_ROUTES = {
     "/api/file-manifest": LanXHandler._get_peer_file,
     "/api/file-chunk": LanXHandler._get_peer_file,
     "/api/downloader/status": LanXHandler._get_downloader_status,
+    "/api/downloader/thumbnail": LanXHandler._get_downloader_thumbnail,
+    "/api/downloader/file": LanXHandler._get_downloader_file,
     "/api/autostart/status": LanXHandler._get_autostart_status,
 }
 
@@ -1519,4 +1587,6 @@ _POST_ROUTES = {
     "/api/downloader/start": ("host", LanXHandler._post_downloader_start),
     "/api/downloader/cancel": ("host", LanXHandler._post_downloader_cancel),
     "/api/downloader/clear": ("host", LanXHandler._post_downloader_clear),
+    "/api/downloader/history/clear": ("host", LanXHandler._post_downloader_clear_history),
+    "/api/downloader/history/record": ("host", LanXHandler._post_downloader_record_history),
 }

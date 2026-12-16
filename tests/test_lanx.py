@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 from unittest import mock
 import zipfile
 
@@ -573,7 +574,8 @@ class TestLinkDownloader(unittest.TestCase):
         self.assertIn("height<=720", " ".join(downloader._format_args("mp4", "720")))
         self.assertIn("height<=144", " ".join(downloader._format_args("mkv", "144")))
         self.assertIn("320K", downloader._format_args("mp3", "320"))
-        self.assertIn("192K", downloader._format_args("mp3", "best"))
+        mp3_best = downloader._format_args("mp3", "best")
+        self.assertEqual(mp3_best[mp3_best.index("--audio-quality") + 1], "0")
         self.assertEqual(downloader.normalize_quality("mp4", "720p"), "720")
         self.assertEqual(downloader.normalize_quality("mp3", "128"), "128")
         for fmt, quality in (("mp4", "9999"), ("mp3", "720"), ("mp4", "128"),
@@ -610,6 +612,162 @@ class TestLinkDownloader(unittest.TestCase):
 
                 st, _, _ = http_req(state.port, "POST", "/api/downloader/clear", {})
                 self.assertEqual(st, 200)
+
+                st, _, body = http_req(
+                    state.port, "GET",
+                    "/api/downloader/thumbnail?url=" + urllib.parse.quote("http://127.0.0.1/"))
+                self.assertEqual(st, 400)
+                st, _, body = http_req(state.port, "POST", "/api/downloader/history/clear", {})
+                self.assertEqual(st, 200)
+                self.assertTrue(json.loads(body)["ok"])
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_probe_returns_details_for_history_cards(self):
+        url = "https://www.youtube.com/watch?v=abc123"
+        meta = {
+            "title": "A clip", "description": "Line one\nLine two",
+            "channel": "Example channel", "duration": 100,
+            "thumbnail": "https://i.ytimg.com/vi/abc123/hqdefault.jpg",
+            "extractor_key": "Youtube", "webpage_url": url,
+            "formats": [
+                {"vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a", "filesize": 1_600_000},
+                {"height": 360, "vcodec": "avc1", "acodec": "mp4a", "ext": "mp4", "filesize": 5_000_000},
+                {"height": 720, "vcodec": "avc1", "acodec": "none", "ext": "mp4", "filesize": 12_000_000},
+            ],
+        }
+        with mock.patch.object(downloader, "safe_url", return_value=url), \
+             mock.patch.object(downloader, "_tool_command", return_value=["yt-dlp"]), \
+             mock.patch.object(downloader.subprocess, "run") as run:
+            run.return_value = mock.Mock(returncode=0, stdout=json.dumps(meta), stderr="")
+            info = downloader.probe(url)
+        self.assertEqual(info["title"], "A clip")
+        self.assertEqual(info["description"], "Line one\nLine two")
+        self.assertEqual(info["channel"], "Example channel")
+        self.assertEqual(info["source"], "YouTube")
+        self.assertEqual(info["thumbnail"], meta["thumbnail"])
+        self.assertEqual(info["qualities"], [360, 720])
+        self.assertEqual(info["sizes"]["mp4"]["360"], 5_000_000)
+        self.assertEqual(info["sizes"]["mp4"]["720"], 13_600_000)
+        self.assertEqual(info["sizes"]["mp4"]["best"], 13_600_000)
+        self.assertEqual(info["sizes"]["mp3"]["128"], 128 * 125 * 100)
+        self.assertEqual(info["sizes"]["mp3"]["320"], 320 * 125 * 100)
+        self.assertGreater(info["sizes"]["mp3"]["best"], 0)
+
+        fallback_sizes = downloader._estimate_quality_sizes({
+            "duration": 100,
+            "formats": [{"height": 720}],
+        })
+        self.assertGreater(fallback_sizes["mp4"]["720"], 0)
+        self.assertEqual(fallback_sizes["mp4"]["best"], fallback_sizes["mp4"]["720"])
+
+    def test_downloader_history_persists_and_clears(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state, server = start_test_node(tmpdir, "dlHistory")
+            try:
+                job = {
+                    "id": "job-1", "title": "A clip", "description": "desc",
+                    "thumbnail": "https://example.com/t.jpg", "source": "YouTube",
+                    "channel": "Channel", "duration": 93,
+                    "webpage_url": "https://example.com/watch", "url": "https://example.com/watch",
+                    "format": "mp3", "quality": "best", "status": "done",
+                    "name": "A clip.mp3", "path": "/tmp/A clip.mp3",
+                    "size": 1234, "error": "", "started": 100, "finished": 200,
+                }
+                with mock.patch.object(downloader, "_LOCK", threading.Lock()):
+                    downloader._record_history(state, job)
+                self.assertEqual(len(state.downloader_history), 1)
+                self.assertEqual(state.downloader_history[0]["source"], "YouTube")
+                snap = state.snapshot(state.device_id, "host")
+                self.assertEqual(snap["downloader"]["history"][0]["title"], "A clip")
+                reloaded = AppState(data_dir=state.data_dir)
+                self.assertEqual(reloaded.downloader_history[0]["id"], "job-1")
+
+                st, _, body = http_req(state.port, "POST", "/api/downloader/history/clear", {})
+                self.assertEqual(st, 200)
+                self.assertEqual(state.downloader_history, [])
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_downloader_file_route_and_info_json_enrichment(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state, server = start_test_node(tmpdir, "dlFile")
+            try:
+                media_path = os.path.join(state.downloads_dir, "clip.mp4")
+                os.makedirs(state.downloads_dir, exist_ok=True)
+                with open(media_path, "wb") as fh:
+                    fh.write(b"MP4DATA")
+                job = {
+                    "id": "job-dl-1", "title": "watch", "description": "",
+                    "thumbnail": "", "source": "Web link", "channel": "",
+                    "duration": None, "webpage_url": "https://www.youtube.com/watch?v=1",
+                    "url": "https://www.youtube.com/watch?v=1", "format": "mp4",
+                    "quality": "720", "status": "done", "name": "clip.mp4",
+                    "path": media_path, "size": 7, "error": "",
+                    "started": 100, "finished": 200, "extractor": "",
+                    "_auto_title": True,
+                }
+                with tempfile.TemporaryDirectory() as info_dir:
+                    with open(os.path.join(info_dir, "video.info.json"), "w", encoding="utf-8") as fh:
+                        json.dump({
+                            "title": "Real Video Title",
+                            "description": "Full description",
+                            "thumbnail": "https://i.ytimg.com/vi/1/hqdefault.jpg",
+                            "channel": "Real Channel",
+                            "duration": 42,
+                            "extractor_key": "Youtube",
+                            "webpage_url": "https://www.youtube.com/watch?v=1",
+                        }, fh)
+                    downloader._apply_info_json(job, info_dir)
+                self.assertEqual(job["title"], "Real Video Title")
+                self.assertEqual(job["description"], "Full description")
+                self.assertEqual(job["source"], "YouTube")
+                self.assertEqual(job["channel"], "Real Channel")
+                self.assertEqual(job["duration"], 42)
+
+                with mock.patch.object(downloader, "_LOCK", threading.Lock()):
+                    downloader._record_history(state, job)
+
+                st, hdrs, body = http_req(state.port, "GET", "/api/downloader/file?id=job-dl-1")
+                self.assertEqual(st, 200)
+                self.assertEqual(body, b"MP4DATA")
+                self.assertIn("attachment", hdrs.get("Content-Disposition", ""))
+
+                st, hdrs, body = http_req(state.port, "GET", "/api/downloader/file?id=job-dl-1&inline=1")
+                self.assertEqual(st, 200)
+                self.assertEqual(body, b"MP4DATA")
+                self.assertIn("inline", hdrs.get("Content-Disposition", ""))
+                self.assertEqual(hdrs.get("Content-Type"), "video/mp4")
+
+                st, _, _ = http_req(state.port, "GET", "/api/downloader/file?id=missing")
+                self.assertEqual(st, 404)
+
+                st, _, body = http_req(state.port, "POST", "/api/downloader/history/record", {
+                    "kind": "thumbnail",
+                    "url": "https://www.youtube.com/watch?v=1",
+                    "title": "Sample Video",
+                    "thumbnail": "https://i.ytimg.com/vi/1/hqdefault.jpg",
+                    "source": "YouTube",
+                })
+                self.assertEqual(st, 200)
+                self.assertEqual(json.loads(body)["entry"]["format"], "thumbnail")
+
+                st, _, body = http_req(state.port, "POST", "/api/downloader/history/record", {
+                    "kind": "description",
+                    "url": "https://www.youtube.com/watch?v=1",
+                    "title": "Sample Video",
+                    "description": "Hello world",
+                })
+                self.assertEqual(st, 200)
+                self.assertEqual(json.loads(body)["entry"]["format"], "description")
+
+                st, _, _ = http_req(state.port, "POST", "/api/downloader/history/record", {
+                    "kind": "thumbnail",
+                    "thumbnail": "http://127.0.0.1/secret.jpg",
+                })
+                self.assertEqual(st, 400)
             finally:
                 server.shutdown()
                 server.server_close()

@@ -209,13 +209,15 @@
 </main>
 
 <main id="mode-downloader" class="dl-main" style="display:none">
-  <section class="panel dl-panel">
+  <section class="panel dl-form-panel">
     <div class="dl-header">
       <div>
         <h2>Link Downloader <span class="badge selected" id="dlcapbadge">checking tools…</span></h2>
-        <p class="hint">Paste a video or audio link, inspect available qualities, and save as MP3, MP4, or MKV.</p>
+        <p class="hint">Paste a video or audio link, inspect its details, and save as MP3, MP4, or MKV.</p>
       </div>
     </div>
+
+    <div class="dl-boot" id="dlloading"><i class="spinner"></i><span>Preparing downloader…</span></div>
 
     <div class="field">
       <label for="dlurl">Media link</label>
@@ -230,21 +232,30 @@
       </div>
     </div>
 
-    <div class="dl-info" id="dlinfo" style="display:none"></div>
-
-    <div class="field">
-      <label>Output format</label>
-      <div class="seg-tabs" id="dlformats">
-        <button class="seg-tab active" data-fmt="mp3">MP3 <small>audio</small></button>
-        <button class="seg-tab" data-fmt="mp4">MP4 <small>video</small></button>
-        <button class="seg-tab" data-fmt="mkv">MKV <small>video</small></button>
-      </div>
+    <div class="seg-tabs dl-main-tabs" id="dlmainTabs" role="tablist" aria-label="Downloader view">
+      <button class="seg-tab active" data-mtab="details" role="tab" aria-selected="true" disabled>Details</button>
+      <button class="seg-tab" data-mtab="format" role="tab" aria-selected="false" disabled>Output format</button>
     </div>
 
-    <div class="field">
-      <label>Quality <small id="dlqualityhint" style="color:var(--muted)">audio bitrate</small></label>
-      <div class="seg-tabs dl-qualities" id="dlqualities"></div>
-      <small class="hint" id="dlqualitynote" style="margin:6px 0 0;display:block">Resolution is an upper limit — the best available at or below it is used. Probe a link to see which qualities it offers.</small>
+    <div id="dlmainPaneDetails">
+      <div class="dl-info" id="dlinfo"></div>
+    </div>
+
+    <div id="dlmainPaneFormat" style="display:none">
+      <div class="field">
+        <label>Format</label>
+        <div class="seg-tabs" id="dlformats">
+          <button class="seg-tab active" data-fmt="mp3">MP3 <small>audio</small></button>
+          <button class="seg-tab" data-fmt="mp4">MP4 <small>video</small></button>
+          <button class="seg-tab" data-fmt="mkv">MKV <small>video</small></button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Quality <small id="dlqualityhint" style="color:var(--muted)">audio bitrate</small></label>
+        <div class="seg-tabs dl-qualities" id="dlqualities"></div>
+        <small class="hint" id="dlqualitynote" style="margin:6px 0 0;display:block">Resolution is an upper limit — the best available at or below it is used. Probe a link to see which qualities it offers.</small>
+      </div>
     </div>
 
     <div class="actions">
@@ -252,7 +263,7 @@
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         <span>Download</span>
       </button>
-      <button class="ghost" id="dlclear">Clear finished</button>
+      <button class="ghost" id="dlclear">Clear finished jobs</button>
     </div>
 
     <div class="pathbar" style="margin:14px 0 6px">
@@ -264,10 +275,37 @@
     </div>
 
     <div class="dl-cap" id="dlcap"></div>
-    <div class="dl-jobs" id="dljobs"><div class="empty">No link downloads yet</div></div>
 
     <p class="hint" style="margin:14px 0 0">Requires <code>yt-dlp</code> and <code>ffmpeg</code> installed on this computer. Only public <code>http(s)</code> links are accepted — private/local network targets are blocked.</p>
   </section>
+
+  <aside class="panel dl-side" id="panel-dl-history">
+    <div class="panel-head dl-history-head">
+      <div>
+        <h2>Downloads <span class="count" id="dlhistorycount"></span></h2>
+        <p class="hint">Click any record to open its download popup, or click Details to inspect it.</p>
+      </div>
+      <button class="tiny ghost" id="dlclearhistory" title="Clear saved download history">Clear history</button>
+    </div>
+
+    <div class="dl-details" id="dldetails" style="display:none"></div>
+
+    <div class="dl-history-toolbar">
+      <div class="search-wrap">
+        <svg class="search-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="dlhistoryfilter" class="file-filter-input" type="search" placeholder="Search title, source or status…" aria-label="Search download history">
+      </div>
+      <div class="seg-tabs dl-hist-tabs" id="dlhistorytabs">
+        <button class="seg-tab active" data-hfilter="all">All</button>
+        <button class="seg-tab" data-hfilter="active">Active</button>
+        <button class="seg-tab" data-hfilter="done">Done</button>
+      </div>
+    </div>
+
+    <div class="dl-history-list" id="dlhistory">
+      <div class="dl-skeleton"><i class="spinner"></i><span>Loading download history…</span></div>
+    </div>
+  </aside>
 </main>
 
 <div class="toast" id="toast"></div>

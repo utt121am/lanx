@@ -7,6 +7,8 @@ let dirParentPath = null, polling = false;
 let uploadJobs = [], nextUploadId = 1;
 let activeMode = localStorage.getItem('lanx-mode') === 'downloader' ? 'downloader' : 'p2p';
 let dlFormat = 'mp3', dlQuality = 'best', dlInfo = null;
+let dlSelected = '', dlHistFilter = 'all', dlMainTab = 'details';
+let dlReady = false, dlProbing = false, dlStarting = false;
 const DL_VIDEO_QUALITIES = [144, 240, 360, 480, 720, 1080, 1440, 2160];
 const DL_AUDIO_QUALITIES = [64, 128, 192, 320];
 let bulkSelected = {private: new Set(), public: new Set(), received: new Set()};
@@ -15,6 +17,129 @@ let bulkMode = null; // {action:'download', ids:[], tab:'private'|'public'|'rece
 const ESC_MAP = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'};
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ESC_MAP[c]);
 const safeVis = v => (v === 'public' || v === 'selected' || v === 'private') ? v : 'private';
+const thumbUrl = (url, download) => '/api/downloader/thumbnail?url=' +
+  encodeURIComponent(String(url || '')) + (download ? '&download=1' : '');
+const dlFileUrl = (id, inline) => '/api/downloader/file?id=' +
+  encodeURIComponent(String(id || '')) + (inline ? '&inline=1' : '');
+const dlActive = j => ['queued', 'downloading', 'processing'].includes(j && j.status);
+let previewDlItem = null;
+
+const DL_SOURCE_KEYS = ['youtube', 'facebook', 'instagram', 'tiktok', 'twitter',
+  'reddit', 'vimeo', 'soundcloud', 'spotify', 'telegram', 'whatsapp',
+  'pinterest', 'twitch', 'linkedin'];
+
+function sourceIcon(source){
+  const value = String(source || '').toLowerCase();
+  const key = DL_SOURCE_KEYS.find(k => value.includes(k)) || 'web';
+  const svg = inner => '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">' + inner + '</svg>';
+  if(key === 'youtube') return svg('<rect x="2" y="5" width="20" height="14" rx="4" fill="#ff0033"/><path d="M10 9l6 3-6 3z" fill="#fff"/>');
+  if(key === 'facebook') return svg('<rect x="2" y="2" width="20" height="20" rx="5" fill="#1877f2"/><text x="12" y="17.5" text-anchor="middle" font-size="15" font-weight="700" font-family="Arial,sans-serif" fill="#fff">f</text>');
+  if(key === 'instagram') return svg('<rect x="2" y="2" width="20" height="20" rx="5" fill="#e1306c"/><circle cx="12" cy="12" r="4.5" fill="none" stroke="#fff" stroke-width="2"/><circle cx="17" cy="7" r="1.2" fill="#fff"/>');
+  if(key === 'tiktok') return svg('<rect x="2" y="2" width="20" height="20" rx="5" fill="#111"/><path d="M13.5 4v10.5a3.3 3.3 0 1 1-2.8-3.3V8.8a6 6 0 1 0 5.3 5.9V7.6a4.8 4.8 0 0 0 3 1.5V6a3 3 0 0 1-3-2z" fill="#fff"/><circle cx="17" cy="6" r="1" fill="#25f4ee"/><circle cx="18" cy="8" r="1" fill="#fe2c55"/>');
+  if(key === 'twitter' || value.includes(' x ')) return svg('<rect x="2" y="2" width="20" height="20" rx="5" fill="#000"/><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="#fff" stroke-width="2" stroke-linecap="round"/>');
+  if(key === 'reddit') return svg('<circle cx="12" cy="12" r="10" fill="#ff4500"/><circle cx="12" cy="13" r="5.5" fill="#fff"/><circle cx="9.7" cy="12.2" r="1" fill="#ff4500"/><circle cx="14.3" cy="12.2" r="1" fill="#ff4500"/><path d="M9.5 15.2q2.5 1.8 5 0" stroke="#ff4500" stroke-width="1.2" fill="none" stroke-linecap="round"/>');
+  if(key === 'vimeo') return svg('<rect x="2" y="2" width="20" height="20" rx="5" fill="#1ab7ea"/><text x="12" y="17.5" text-anchor="middle" font-size="15" font-weight="700" font-family="Arial,sans-serif" fill="#fff">v</text>');
+  if(key === 'soundcloud') return svg('<rect x="2" y="2" width="20" height="20" rx="5" fill="#ff5500"/><path d="M5 14h2v4H5zM8 12h2v6H8zM11 10h2v8h-2zM14 8h2v10h-2z" fill="#fff"/><path d="M16 10a4 4 0 0 1 3 6" stroke="#fff" stroke-width="1.5" fill="none" stroke-linecap="round"/>');
+  if(key === 'spotify') return svg('<circle cx="12" cy="12" r="10" fill="#1db954"/><path d="M6.5 9.5c4-1.2 8-.8 11 1M7 12.5c3.4-.9 6.8-.6 9.4 1M7.5 15.5c2.8-.7 5.5-.5 7.8.8" stroke="#08280f" stroke-width="1.5" fill="none" stroke-linecap="round"/>');
+  if(key === 'telegram') return svg('<circle cx="12" cy="12" r="10" fill="#229ed9"/><path d="M6 12l12-5.5-3.2 12-3.1-4.2-5.7 2.7 3-4.2z" fill="#fff"/>');
+  if(key === 'whatsapp') return svg('<circle cx="12" cy="12" r="10" fill="#25d366"/><path d="M9 7.5c-1.5 1.7-1.8 4.3-.4 6.3 1.4 2 3.9 2.7 6 1.6l1.3 1.3 1.6-.5.4-2.3-2-1-1.2 1a5.6 5.6 0 0 1-2.9-2.9l1-1.2-1-2z" fill="#fff"/>');
+  if(key === 'pinterest') return svg('<circle cx="12" cy="12" r="10" fill="#e60023"/><text x="12" y="17" text-anchor="middle" font-size="14" font-weight="700" font-family="Georgia,serif" fill="#fff">P</text>');
+  if(key === 'twitch') return svg('<rect x="2" y="2" width="20" height="20" rx="5" fill="#9146ff"/><path d="M6 6h11v8l-3 3h-3l-2 2v-2H6z" fill="#fff"/><path d="M12 8v5M15 8v5" stroke="#9146ff" stroke-width="1.5"/>');
+  if(key === 'linkedin') return svg('<rect x="2" y="2" width="20" height="20" rx="5" fill="#0a66c2"/><text x="12" y="16.5" text-anchor="middle" font-size="11" font-weight="700" font-family="Arial,sans-serif" fill="#fff">in</text>');
+  return svg('<circle cx="12" cy="12" r="10" fill="#64748b"/><circle cx="12" cy="12" r="4" fill="none" stroke="#fff" stroke-width="1.4"/><path d="M8 12h8M12 8c2 2 2 6 0 8M12 8c-2 2-2 6 0 8" stroke="#fff" stroke-width="1.1" fill="none"/>');
+}
+
+function sourceBadge(source){
+  return '<span class="src-badge" title="' + esc(source || 'Web link') + '">' + sourceIcon(source) + '</span>';
+}
+
+function downloadTextFile(name, text){
+  const raw = String(name || 'download').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim();
+  const filename = (raw.slice(0, 90) || 'download').replace(/\.txt$/i, '') + '.txt';
+  const url = URL.createObjectURL(new Blob([String(text == null ? '' : text)],
+    {type: 'text/plain;charset=utf-8'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function dlButtonBusy(btn, busy, label){
+  if(!btn) return;
+  if(busy){
+    if(!btn.dataset.normalHtml) btn.dataset.normalHtml = btn.innerHTML;
+    btn.innerHTML = '<i class="spinner small"></i>' + (label ? '<span>' + esc(label) + '</span>' : '');
+    btn.disabled = true;
+  }else{
+    if(btn.dataset.normalHtml){
+      btn.innerHTML = btn.dataset.normalHtml;
+      delete btn.dataset.normalHtml;
+    }
+    btn.disabled = false;
+  }
+}
+
+function dlCopyField(btn, field, item){
+  const text = field === 'url' ? ((item && (item.webpage_url || item.url)) || '')
+    : field === 'path' ? ((item && item.path) || '')
+    : ((item && item[field]) || '');
+  if(!text){ toast('Nothing to copy yet'); return; }
+  const labels = {title: 'Title', description: 'Description', url: 'Link', path: 'Path'};
+  copyText(text, btn, '✓ ' + (labels[field] || 'Text') + ' copied');
+}
+
+function dlInlineActions(item, fields){
+  return '<span class="inline-actions">' + fields.map(field => {
+    const labels = {title: 'Copy title', description: 'Copy description', url: 'Copy link', path: 'Copy path'};
+    const dlLabels = {title: 'Download title as .txt', description: 'Download description as .txt'};
+    return '<button class="inline-btn" data-dlcopy="' + field + '" title="' +
+      (labels[field] || 'Copy') + '" aria-label="' + (labels[field] || 'Copy') + '">' +
+      ICON.copy + '</button>' +
+      (dlLabels[field] ? '<button class="inline-btn" data-dldownload="' + field +
+        '" title="' + dlLabels[field] + '" aria-label="' + dlLabels[field] + '">' +
+        ICON.dl + '</button>' : '');
+  }).join('') + '</span>';
+}
+
+function dlThumbBlock(item, imgClass, id){
+  if(!item || !item.thumbnail) return '';
+  const href = esc(thumbUrl(item.thumbnail, true));
+  const name = 'thumbnail-' + esc(id || 'image');
+  return '<div class="thumb-col">' +
+    '<span class="thumb-wrap"><img class="' + imgClass + '" data-thumb src="' +
+    esc(thumbUrl(item.thumbnail)) + '" alt="Thumbnail"><i class="spinner"></i></span>' +
+    '<a class="thumb-download-btn" href="' + href + '" download="' + name +
+    '" title="Download thumbnail image">' +
+    ICON.dl + '<span>Download thumbnail</span></a>' +
+    '</div>';
+}
+
+function setDlMainTab(tab){
+  dlMainTab = tab === 'format' ? 'format' : 'details';
+  const tabs = $('dlmainTabs');
+  if(tabs){
+    tabs.querySelectorAll('[data-mtab]').forEach(btn => {
+      const active = btn.dataset.mtab === dlMainTab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+  }
+  const format = $('dlmainPaneFormat'), details = $('dlmainPaneDetails');
+  if(details) details.style.display = dlMainTab === 'details' ? '' : 'none';
+  if(format) format.style.display = dlMainTab === 'format' ? '' : 'none';
+}
+
+function syncDlMainTabsDisabled(){
+  const tabs = $('dlmainTabs');
+  if(!tabs) return;
+  const busy = !dlReady || dlProbing || dlStarting;
+  tabs.querySelectorAll('[data-mtab]').forEach(btn => {
+    btn.disabled = busy;
+  });
+}
 
 const ICON = {
   copy: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
@@ -275,6 +400,7 @@ function filePreview(fid, name){
 function openFilePreview(fid){
   const f = getFileById(fid);
   if(!f) return;
+  previewDlItem = null;
   const url = fileStreamUrl(fid);
   const name = f.name || 'file';
   const body = $('previewbody');
@@ -282,7 +408,9 @@ function openFilePreview(fid){
   const meta = $('previewmeta');
   title.textContent = name;
   meta.textContent = fmt(f.size || 0) + (f.owner_name ? ' · from ' + f.owner_name : '');
+  $('previewdownload').style.display = '';
   $('previewdownload').dataset.fid = fid;
+  $('previewopen').style.display = '';
   $('previewopen').href = url;
   let html = '';
   if(isImageName(name)){
@@ -389,11 +517,18 @@ function changed(key, val){
   return true;
 }
 
+function closePreviewModal(){
+  if($('previewmodal')) $('previewmodal').style.display = 'none';
+  if($('previewbody')) $('previewbody').innerHTML = '';
+  previewDlItem = null;
+}
+
 function closeAllModals(){
   stopQrTimer();
-  ['settingsmodal', 'qrmodal', 'dlmodal', 'dirmodal', 'previewmodal', 'tagmodal'].forEach(id => {
+  ['settingsmodal', 'qrmodal', 'dlmodal', 'dirmodal', 'tagmodal'].forEach(id => {
     if($(id)) $(id).style.display = 'none';
   });
+  closePreviewModal();
 }
 
 function bindModalClose(modalId, closeId){
@@ -431,6 +566,17 @@ if(params.has('connect') && params.has('token')){
   });
 }
 
+function enforceDownloaderRole(){
+  const isHost = Boolean(S && S.me && S.me.role === 'host');
+  const tab = $('modeswitch') && $('modeswitch').querySelector('[data-mode="downloader"]');
+  if(tab){
+    tab.disabled = !isHost;
+    tab.title = isHost ? 'Switch to the link downloader'
+      : 'The link downloader runs on the host device';
+  }
+  if(!isHost && activeMode === 'downloader') applyMode('p2p');
+}
+
 async function poll(){
   if(polling) return;
   polling = true;
@@ -450,6 +596,7 @@ async function poll(){
     lastDlKey = dlKey;
     lastChatKey = chatKey;
     firstPoll = false;
+    enforceDownloaderRole();
     render();
   }catch(e){
   }finally{
@@ -1580,14 +1727,24 @@ $('portalchip').onclick = () => {
   if(u) window.location.href = u;
 };
 
-bindModalClose('previewmodal', 'previewclose');
+$('previewclose').onclick = closePreviewModal;
+$('previewmodal').onclick = e => { if(e.target === $('previewmodal')) closePreviewModal(); };
 $('previewdownload').onclick = () => {
+  if(previewDlItem){
+    triggerHistoryDownload(previewDlItem);
+    return;
+  }
   const fid = $('previewdownload').dataset.fid;
   if(fid) openDownloadModal([fid], activeFileTab);
 };
 $('previewbody').addEventListener('click', async (e) => {
   const copyBtn = e.target.closest('#previewcopytext');
   if(copyBtn){
+    if(previewDlItem){
+      const text = previewDlItem[previewDlItem.format] || '';
+      if(text) await copyText(text, copyBtn, '✓ Text copied');
+      return;
+    }
     const fid = copyBtn.dataset.fid;
     if(fid) await copyTextItem(fid, copyBtn);
     return;
@@ -1623,51 +1780,368 @@ function renderQualities(){
   const isAudio = dlFormat === 'mp3';
   const values = isAudio ? DL_AUDIO_QUALITIES : DL_VIDEO_QUALITIES;
   const available = dlInfo && Array.isArray(dlInfo.qualities) ? dlInfo.qualities : null;
+  const sizes = (dlInfo && dlInfo.sizes && dlInfo.sizes[dlFormat]) || {};
   const label = q => isAudio ? q + ' kbps' : q + 'p';
   const options = ['best'].concat(values.map(String));
   if(!options.includes(dlQuality)) dlQuality = 'best';
   box.innerHTML = options.map(q => {
     const usable = q === 'best' || isAudio || !available || available.includes(Number(q));
     const text = q === 'best' ? 'Best' : label(q);
-    const title = !usable ? 'Not offered by this link' : (q === 'best' ? 'Highest available' : label(q));
+    const estBytes = usable ? Number(sizes[q] || 0) : 0;
+    const sizeText = estBytes > 0 ? '~' + fmt(estBytes) : '';
+    const baseTitle = !usable ? 'Not offered by this link' : (q === 'best' ? 'Highest available' : label(q));
+    const title = sizeText ? (baseTitle + ' · Est. ' + sizeText) : baseTitle;
     return '<button class="seg-tab' + (q === dlQuality ? ' active' : '') + '" data-q="' + q + '"' +
-      (usable ? '' : ' disabled') + ' title="' + title + '">' + esc(text) + '</button>';
+      (usable ? '' : ' disabled') + ' title="' + esc(title) + '">' +
+      '<span>' + esc(text) + '</span>' +
+      (sizeText ? '<small class="q-size">' + esc(sizeText) + '</small>' : '') +
+      '</button>';
   }).join('');
   const hint = $('dlqualityhint');
   if(hint) hint.textContent = isAudio ? 'audio bitrate' : 'max resolution';
   const note = $('dlqualitynote');
   if(note){
     note.textContent = isAudio
-      ? 'MP3 bitrate. "Best" extracts the highest-quality audio the source offers.'
-      : 'Resolution is an upper limit — the best stream at or below it is used. Greyed options are not offered by the probed link.';
+      ? 'MP3 bitrate with estimated file size. "Best" extracts the highest-quality audio the source offers.'
+      : 'Resolution is an upper limit — the best stream at or below it is used. Probe a link to see offered qualities and estimated file sizes.';
   }
 }
 
 function renderDlInfo(){
   const box = $('dlinfo');
   if(!box) return;
-  if(!dlInfo){ box.style.display = 'none'; box.innerHTML = ''; return; }
+  box.style.display = '';
+  if(!dlInfo){
+    box.innerHTML = '<div class="empty">Paste a link above and click the search icon to inspect its title, thumbnail, source and description.</div>';
+    return;
+  }
   const secs = Number(dlInfo.duration) || 0;
   const dur = secs ? Math.floor(secs / 60) + ':' + String(Math.floor(secs % 60)).padStart(2, '0') : '';
   const quals = Array.isArray(dlInfo.qualities) && dlInfo.qualities.length
     ? dlInfo.qualities.map(q => q + 'p').join(' · ')
     : '';
-  box.style.display = '';
+  const thumb = dlThumbBlock(dlInfo, 'dl-info-thumb', 'preview');
+  const desc = dlInfo.description
+    ? '<div class="detail-desc-row"><div class="dl-info-desc">' + esc(dlInfo.description) +
+      '</div>' + dlInlineActions(dlInfo, ['description']) + '</div>'
+    : '';
   box.innerHTML =
-    '<div class="dl-info-head"><b>' + esc(dlInfo.title || 'Untitled') + '</b>' +
-    '<div class="dl-info-meta">' +
-    '<span class="badge public">' + esc(dlInfo.extractor || 'link') + '</span>' +
+    '<div class="detail-top">' + thumb + '<div class="dl-info-body">' +
+    '<div class="detail-title-row"><b>' + esc(dlInfo.title || 'Untitled') + '</b>' +
+    dlInlineActions(dlInfo, ['title']) + '</div>' +
+    '<div class="dl-info-meta">' + sourceBadge(dlInfo.source || dlInfo.extractor || '') +
+    (dlInfo.channel ? '<span class="chip">' + esc(dlInfo.channel) + '</span>' : '') +
     (dur ? '<span class="chip">' + esc(dur) + '</span>' : '') +
     (quals ? '<span class="chip">' + esc(quals) + '</span>' : '') +
-    '</div></div>' +
+    '</div>' + desc +
     (dlInfo.formats && dlInfo.formats.length ? '<div class="dl-info-formats">Formats: ' +
-      esc(dlInfo.formats.slice(0, 6).join(', ')) + '</div>' : '');
+      esc(dlInfo.formats.slice(0, 6).join(', ')) + '</div>' : '') +
+    '</div></div>';
+  bindThumbFallback(box);
 }
 
-function renderDownloader(){
-  if(!S || !S.downloader || !$('dljobs')) return;
+function showDlInfoLoading(){
+  const box = $('dlinfo');
+  if(!box) return;
+  setDlMainTab('details');
+  box.style.display = '';
+  box.innerHTML = '<div class="dl-loading-inline"><i class="spinner"></i>' +
+    '<span>Reading link details…</span></div>';
+}
+
+function bindThumbFallback(root){
+  root.querySelectorAll('img[data-thumb]').forEach(img => {
+    const wrap = img.parentElement && img.parentElement.classList.contains('thumb-wrap')
+      ? img.parentElement : null;
+    const col = img.closest('.thumb-col');
+    const done = () => { if(wrap) wrap.classList.add('loaded'); };
+    img.addEventListener('load', done);
+    img.addEventListener('error', () => {
+      img.classList.add('missing');
+      if(wrap) wrap.classList.add('missing');
+      if(col) col.classList.add('missing');
+    });
+    if(img.complete && img.naturalWidth > 0) done();
+  });
+}
+
+function dlHistoryItems(jobs, history){
+  const items = [], seen = new Set();
+  jobs.forEach(j => { seen.add(j.id); items.push({...j, _active: dlActive(j)}); });
+  history.forEach(h => { if(!seen.has(h.id)) items.push({...h, _active: false}); });
+  items.sort((a, b) => (Number(b._active) - Number(a._active)) ||
+                       ((Number(b.started) || 0) - (Number(a.started) || 0)));
+  return items;
+}
+
+function dlPercent(item){
+  const raw = parseInt(String(item.percent || '').replace('%', '').trim(), 10);
+  if(isNaN(raw)) return item.status === 'done' ? 100 : 0;
+  return Math.max(0, Math.min(100, raw));
+}
+
+function dlQualityLabel(item){
+  const q = String(item.quality || 'best');
+  if(q === 'best') return 'best';
+  return item.format === 'mp3' ? q + ' kbps' : q + 'p';
+}
+
+function dlHistoryTypeLabel(item){
+  const fmt = String((item && item.format) || '').toLowerCase();
+  if(fmt === 'thumbnail') return 'Thumbnail';
+  if(fmt === 'title') return 'Title (.txt)';
+  if(fmt === 'description') return 'Description (.txt)';
+  return fmt ? fmt.toUpperCase() : '';
+}
+
+function triggerBrowserLink(url, filename){
+  const link = document.createElement('a');
+  link.href = url;
+  if(filename) link.download = filename;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
+function openHistoryDownloadPopup(item){
+  if(!item) return;
+  previewDlItem = item;
+  delete $('previewdownload').dataset.fid;
+  const body = $('previewbody');
+  const title = $('previewtitle');
+  const meta = $('previewmeta');
+  const openLink = $('previewopen');
+  const dlBtn = $('previewdownload');
+  const isAsset = ['thumbnail', 'title', 'description'].includes(item.format);
+  title.textContent = item.title || item.name || item.id;
+  meta.textContent = [
+    dlHistoryTypeLabel(item),
+    isAsset ? '' : dlQualityLabel(item),
+    item.size ? fmt(item.size) : '',
+    item.source || '',
+  ].filter(Boolean).join(' · ');
+
+  let canDownload = false;
+  let openHref = '';
+  let html = '';
+
+  if(item._active){
+    const pct = dlPercent(item);
+    html = '<div class="preview-generic"><div class="spinner"></div><div><b>Downloading… ' +
+      esc(String(item.percent || (pct + '%'))) + '</b><p class="hint" style="margin:6px 0 0">' +
+      esc(item.status || 'working') + '</p></div></div>';
+  }else if(item.format === 'thumbnail'){
+    if(item.thumbnail){
+      canDownload = true;
+      openHref = thumbUrl(item.thumbnail);
+      html = '<img class="preview-media" src="' + esc(openHref) + '" alt="' + esc(title.textContent) + '">';
+    }else{
+      html = '<div class="preview-generic"><div><b>Thumbnail unavailable</b></div></div>';
+    }
+  }else if(item.format === 'title' || item.format === 'description'){
+    const text = item[item.format] || '';
+    canDownload = Boolean(text);
+    html = '<div class="preview-text-wrap"><div class="preview-text-actions">' +
+      '<button class="tiny icon-btn" id="previewcopytext">Copy text</button></div>' +
+      '<div class="preview-text" id="previewtext"></div></div>';
+  }else if(item.status === 'done' && item.path){
+    canDownload = true;
+    openHref = dlFileUrl(item.id, true);
+    if(item.format === 'mp3'){
+      html = '<div class="preview-audio"><div class="ficon ficon-audio preview-audio-icon">' +
+        ICON.audio + '</div><audio controls preload="metadata" src="' + esc(openHref) +
+        '" style="width:100%"></audio></div>';
+    }else{
+      const poster = item.thumbnail ? ' poster="' + esc(thumbUrl(item.thumbnail)) + '"' : '';
+      html = '<video class="preview-media" controls preload="metadata"' + poster +
+        ' src="' + esc(openHref) + '"></video>';
+    }
+  }else{
+    html = '<div class="preview-generic"><div><b>' + esc(item.status || 'Unavailable') + '</b>' +
+      (item.error ? '<p class="hint" style="margin:6px 0 0">' + esc(item.error) + '</p>' : '') +
+      '</div></div>';
+  }
+
+  openLink.style.display = openHref ? '' : 'none';
+  openLink.href = openHref || '#';
+  dlBtn.style.display = canDownload ? '' : 'none';
+  body.innerHTML = html;
+  if(item.format === 'title' || item.format === 'description'){
+    const el = $('previewtext');
+    if(el) el.textContent = item[item.format] || 'Empty';
+  }
+  $('previewmodal').style.display = 'flex';
+}
+
+function triggerHistoryDownload(item){
+  if(!item) return;
+  if(item._active){ toast('Download is still in progress'); return; }
+  if(item.format === 'thumbnail'){
+    if(!item.thumbnail){ toast('Thumbnail is not available'); return; }
+    triggerBrowserLink(thumbUrl(item.thumbnail, true), item.name || ('thumbnail-' + item.id + '.jpg'));
+    toast('Downloading thumbnail…', true);
+    return;
+  }
+  if(item.format === 'title' || item.format === 'description'){
+    const text = item[item.format];
+    if(!text){ toast('Text is not available'); return; }
+    downloadTextFile((item.title || 'download') + '-' + item.format, text);
+    toast((item.format === 'description' ? 'Description' : 'Title') + ' saved as .txt', true);
+    return;
+  }
+  if(item.status !== 'done' || !item.path){
+    toast(item.error || 'Download is not available');
+    return;
+  }
+  const fname = item.name || ((item.title || 'download') + '.' + (item.format || 'mp4'));
+  triggerBrowserLink(dlFileUrl(item.id), fname);
+  toast('Downloading ' + fname + '…', true);
+}
+
+async function recordDownloaderAsset(kind, info){
+  if(!info) return;
+  const pageUrl = info.webpage_url || ($('dlurl') && $('dlurl').value.trim()) || '';
+  try{
+    await api('/api/downloader/history/record', {
+      kind: kind,
+      url: pageUrl,
+      webpage_url: pageUrl,
+      title: info.title || '',
+      description: info.description || '',
+      thumbnail: info.thumbnail || '',
+      source: info.source || info.extractor || '',
+      channel: info.channel || '',
+      duration: info.duration || null,
+    });
+    poll();
+  }catch(_e){}
+}
+
+function renderDlHistory(items){
+  const box = $('dlhistory');
+  if(!box) return;
+  const query = ($('dlhistoryfilter') && $('dlhistoryfilter').value || '').trim().toLowerCase();
+  const filtered = items.filter(item => {
+    if(dlHistFilter === 'active' && !item._active) return false;
+    if(dlHistFilter === 'done' && item._active) return false;
+    if(!query) return true;
+    return [item.title, item.name, item.source, item.status, item.format, item.channel]
+      .some(v => String(v || '').toLowerCase().includes(query));
+  });
+  const count = $('dlhistorycount');
+  if(count) count.textContent = items.length ? String(items.length) : '';
+  if(!filtered.length){
+    box.innerHTML = '<div class="empty">' +
+      (items.length ? 'No downloads match this filter' : 'No link downloads yet — start one on the left') +
+      '</div>';
+    return;
+  }
+  box.innerHTML = filtered.map(item => {
+    const active = item._active;
+    const isSelected = dlSelected === item.id;
+    const isAsset = ['thumbnail', 'title', 'description'].includes(item.format);
+    const src = item.thumbnail ? thumbUrl(item.thumbnail) : '';
+    const pct = dlPercent(item);
+    const meta = [
+      dlHistoryTypeLabel(item),
+      isAsset ? '' : dlQualityLabel(item),
+      item.size ? fmt(item.size) : '',
+      item.source || '',
+      fmtTime(item.finished || item.started),
+    ].filter(Boolean).join(' · ');
+    const thumbCell = src
+      ? '<span class="thumb-wrap"><img class="hist-thumb" data-thumb src="' + esc(src) +
+        '" alt=""><i class="spinner"></i></span>'
+      : '<span class="src-badge src-thumb" title="' + esc(item.source || 'Web link') + '">' +
+        sourceIcon(item.source) + '</span>';
+    return '<div class="dl-hist-card' + (isSelected ? ' selected' : '') +
+      '" data-dlselect="' + esc(item.id) + '">' +
+      '<div class="dl-hist-row" role="button" tabindex="0" title="Click to open download popup">' +
+      thumbCell +
+      '<div class="hist-info"><b>' + esc(item.title || item.name || item.id) + '</b>' +
+      '<small>' + esc(meta) + '</small>' +
+      (active ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : '') +
+      '</div>' +
+      '<span class="hist-state ' + esc(item.status) + '">' +
+      esc(active ? String(item.percent || item.status) : (item.status || '')) + '</span>' +
+      '<button type="button" class="tiny ghost hist-details-btn' + (isSelected ? ' active' : '') +
+      '" data-dldetails="' + esc(item.id) + '" title="Show or hide details">' +
+      (isSelected ? 'Hide' : 'Details') + '</button>' +
+      (active ? '<button type="button" class="tiny icon-btn danger-icon" data-dlcancel="' + esc(item.id) +
+        '" title="Cancel download">' + ICON.close + '</button>' : '') +
+      '</div></div>';
+  }).join('');
+  bindThumbFallback(box);
+}
+
+function renderDlDetails(items){
+  const box = $('dldetails');
+  if(!box) return;
+  const item = items.find(i => i.id === dlSelected);
+  if(!item){
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+  box.style.display = '';
+  const active = item._active;
+  const isAsset = ['thumbnail', 'title', 'description'].includes(item.format);
+  const fmtUpper = String(item.format || '').toUpperCase();
+  const meta = [
+    dlHistoryTypeLabel(item),
+    isAsset ? '' : dlQualityLabel(item),
+    item.status || '',
+    item.duration ? Math.round(item.duration) + 's' : '',
+    item.size ? fmt(item.size) : '',
+  ].filter(Boolean);
+  const thumb = dlThumbBlock(item, 'detail-thumb', item.id);
+  const titleActions = dlInlineActions(item, ['title']) +
+    (active ? '<button class="inline-btn danger-icon" data-dlcancel="' + esc(item.id) +
+      '" title="Cancel download" aria-label="Cancel download">' + ICON.close + '</button>' : '');
+  const desc = item.description
+    ? '<div class="detail-desc-row"><div class="detail-desc">' + esc(item.description) +
+      '</div>' + dlInlineActions(item, ['description']) + '</div>'
+    : '';
+  const mediaLabel = item.format === 'mp3' ? 'Download Audio (MP3)' : ('Download Video (' + (fmtUpper || 'FILE') + ')');
+  const mediaBtn = (!isAsset && item.status === 'done' && item.path)
+    ? '<div class="detail-actions"><a class="thumb-download-btn detail-media-dl" href="' +
+      esc(dlFileUrl(item.id)) + '" download="' +
+      esc(item.name || ((item.title || 'download') + '.' + (item.format || 'mp4'))) + '">' +
+      ICON.dl + '<span>' + esc(mediaLabel) + '</span></a></div>'
+    : '';
+  box.innerHTML =
+    '<div class="detail-bar"><span>Download details</span>' +
+    '<button type="button" class="tiny icon-btn" data-dldetailsclose title="Close details" aria-label="Close details">' +
+    ICON.close + '</button></div>' +
+    '<div class="detail-top">' + thumb + '<div class="detail-head">' +
+    '<div class="detail-title-row"><b>' + esc(item.title || item.name || item.id) + '</b>' +
+    titleActions + '</div>' +
+    '<div class="detail-meta">' + sourceBadge(item.source) +
+    meta.map(m => '<span class="chip">' + esc(m) + '</span>').join('') +
+    '</div></div></div>' +
+    (item.channel ? '<div class="detail-row">Channel: <code>' + esc(item.channel) + '</code></div>' : '') +
+    desc +
+    mediaBtn +
+    (active ? '<div class="bar' + (item.status === 'failed' ? ' err' : '') + '"><i style="width:' +
+      dlPercent(item) + '%"></i></div>' : '') +
+    (item.error ? '<div class="detail-row">' + esc(item.error) + '</div>' : '') +
+    (item.path ? '<div class="detail-row">Saved: <code>' + esc(item.path) + '</code>' +
+      dlInlineActions(item, ['path']) + '</div>' : '') +
+    ((item.webpage_url || item.url) ? '<div class="detail-row">Source link: <code>' +
+      esc(item.webpage_url || item.url) + '</code>' + dlInlineActions(item, ['url']) + '</div>' : '');
+  bindThumbFallback(box);
+}
+
+function renderDownloader(force){
+  if(!S || !S.downloader || !$('dlhistory')) return;
+  const boot = $('dlloading');
+  if(boot) boot.style.display = 'none';
+  dlReady = true;
+  syncDlMainTabsDisabled();
   const cap = S.downloader.capabilities || {};
   const jobs = S.downloader.jobs || [];
+  const history = S.downloader.history || [];
   const badge = $('dlcapbadge');
   if(badge){
     badge.textContent = cap.ready ? 'tools ready' : 'setup needed';
@@ -1680,68 +2154,71 @@ function renderDownloader(){
       ? 'yt-dlp ' + (cap.yt_dlp_version || '') + ' · ffmpeg ' + (cap.ffmpeg_version || '') + ' detected.'
       : (cap.hint || 'yt-dlp and ffmpeg are required for link downloads.');
   }
-  if(!changed('dljobs', jobs)) return;
-  const box = $('dljobs');
-  if(!jobs.length){
-    box.innerHTML = '<div class="empty">No link downloads yet — paste a link above to start</div>';
-    return;
-  }
-  box.innerHTML = jobs.map(j => {
-    const active = j.status === 'downloading' || j.status === 'processing' || j.status === 'queued';
-    const rawPct = parseInt(String(j.percent || '').replace('%', '').trim(), 10);
-    const pct = active && !isNaN(rawPct) ? Math.max(0, Math.min(100, rawPct)) : (j.status === 'done' ? 100 : 0);
-    const pctStr = active ? esc(j.percent && j.percent !== 'NA' ? j.percent : '0%') : '';
-    const qLabel = !j.quality || j.quality === 'best' ? 'best'
-      : (j.format === 'mp3' ? j.quality + ' kbps' : j.quality + 'p');
-    const meta = [String(j.format || '').toUpperCase(), qLabel, j.size ? fmt(j.size) : '',
-                  j.speed, j.eta].filter(Boolean).join(' · ');
-    const action = active
-      ? '<button class="tiny icon-btn danger-icon" data-dlcancel="' + esc(j.id) + '" title="Cancel">' + ICON.close + '</button>'
-      : (j.path ? '<button class="tiny icon-btn" data-dlcpath="' + esc(j.path) + '" title="Copy saved path">' + ICON.copy + '</button>' : '');
-    const barCls = j.status === 'done' ? ' done' : ((j.status === 'failed' || j.status === 'cancelled') ? ' err' : '');
-    return '<div class="dl-job"><div class="dl-job-head">' +
-      fileBadge(j.name || (j.title + '.' + j.format)) +
-      '<div class="info"><b>' + esc(j.title || j.name || j.id) + '</b><small>' + esc(meta) +
-      (j.error ? ' · ' + esc(j.error) : '') + '</small></div>' +
-      '<span class="state ' + esc(j.status) + '">' + esc(j.status) + ' ' + pctStr + '</span>' +
-      action + '</div>' +
-      (active ? '<div class="bar' + barCls + '"><i style="width:' + pct + '%"></i></div>' : '') +
-      (j.path ? '<small class="dl-job-path">' + esc(j.path) + '</small>' : '') +
-      '</div>';
-  }).join('');
+  const a = changed('dljobs', jobs), b = changed('dlhistory', history),
+        c = changed('dlhistui', dlHistFilter + '|' +
+          (($('dlhistoryfilter') && $('dlhistoryfilter').value) || '') + '|' + dlSelected);
+  if(!force && !a && !b && !c) return;
+  const items = dlHistoryItems(jobs, history);
+  if(dlSelected && !items.some(i => i.id === dlSelected)) dlSelected = '';
+  renderDlHistory(items);
+  renderDlDetails(items);
 }
 
 async function probeLink(){
   const url = $('dlurl').value.trim();
   if(!url){ toast('Paste a link first'); $('dlurl').focus(); return; }
-  $('dlprobe').disabled = true;
-  const r = await api('/api/downloader/probe', {url});
-  $('dlprobe').disabled = false;
-  if(!r.ok){ dlInfo = null; renderDlInfo(); toast(r.error || 'Could not read that link'); return; }
-  dlInfo = r.info || null;
-  renderDlInfo();
-  renderQualities();
-  const n = dlInfo && dlInfo.qualities ? dlInfo.qualities.length : 0;
-  toast('Link ready' + (n ? ' · ' + n + ' video qualities' : '') +
-        (dlInfo && dlInfo.title ? ': ' + dlInfo.title : ''), true);
+  dlProbing = true;
+  syncDlMainTabsDisabled();
+  showDlInfoLoading();
+  dlButtonBusy($('dlprobe'), true);
+  try{
+    const r = await api('/api/downloader/probe', {url});
+    if(!r.ok){ dlInfo = null; renderDlInfo(); toast(r.error || 'Could not read that link'); return; }
+    dlInfo = r.info || null;
+    renderDlInfo();
+    renderQualities();
+    const n = dlInfo && dlInfo.qualities ? dlInfo.qualities.length : 0;
+    toast('Link ready' + (n ? ' · ' + n + ' video qualities' : '') +
+          (dlInfo && dlInfo.title ? ': ' + dlInfo.title : ''), true);
+  }catch(e){
+    toast('Network error — could not read that link');
+  }finally{
+    dlProbing = false;
+    syncDlMainTabsDisabled();
+    dlButtonBusy($('dlprobe'), false);
+  }
 }
 
 async function startLinkDownload(){
   const url = $('dlurl').value.trim();
   if(!url){ toast('Paste a link first'); $('dlurl').focus(); return; }
-  $('dlstart').disabled = true;
-  const r = await api('/api/downloader/start', {
-    url: url, format: dlFormat, quality: dlQuality,
-    name: dlInfo && dlInfo.title ? dlInfo.title : '',
-    extractor: dlInfo && dlInfo.extractor ? dlInfo.extractor : '',
-  });
-  $('dlstart').disabled = false;
-  if(!r.ok){ toast(r.error || 'Could not start download'); return; }
-  toast('Download started (' + dlFormat.toUpperCase() + ')', true);
-  $('dlurl').value = '';
-  dlInfo = null;
-  renderDlInfo();
-  poll();
+  dlStarting = true;
+  syncDlMainTabsDisabled();
+  dlButtonBusy($('dlstart'), true, 'Starting…');
+  try{
+    const r = await api('/api/downloader/start', {
+      url: url, format: dlFormat, quality: dlQuality,
+      name: dlInfo && dlInfo.title ? dlInfo.title : '',
+      extractor: dlInfo && dlInfo.extractor ? dlInfo.extractor : '',
+      meta: dlInfo ? {
+        description: dlInfo.description || '', thumbnail: dlInfo.thumbnail || '',
+        source: dlInfo.source || dlInfo.extractor || '', duration: dlInfo.duration || 0,
+        webpage_url: dlInfo.webpage_url || url, channel: dlInfo.channel || '',
+      } : {},
+    });
+    if(!r.ok){ toast(r.error || 'Could not start download'); return; }
+    toast('Download started (' + dlFormat.toUpperCase() + ')', true);
+    $('dlurl').value = '';
+    dlInfo = null;
+    renderDlInfo();
+    poll();
+  }catch(e){
+    toast('Network error — could not start download');
+  }finally{
+    dlStarting = false;
+    syncDlMainTabsDisabled();
+    dlButtonBusy($('dlstart'), false);
+  }
 }
 
 $('modeswitch').onclick = e => {
@@ -1782,17 +2259,100 @@ $('dlclear').onclick = async () => {
   const r = await api('/api/downloader/clear', {});
   if(r.ok){ toast('Finished downloads cleared', true); poll(); }
 };
-$('dljobs').onclick = e => {
+function dlCancel(id){
+  api('/api/downloader/cancel', {id}).then(r => {
+    toast(r.ok ? 'Cancelled' : (r.error || 'Could not cancel'), !!r.ok);
+    poll();
+  });
+}
+
+$('dlhistory').onclick = e => {
   const cancel = e.target.closest('[data-dlcancel]');
-  if(cancel){
-    api('/api/downloader/cancel', {id: cancel.dataset.dlcancel}).then(r => {
-      toast(r.ok ? 'Cancelled' : (r.error || 'Could not cancel'));
-      poll();
-    });
+  if(cancel){ dlCancel(cancel.dataset.dlcancel); return; }
+  const detBtn = e.target.closest('[data-dldetails]');
+  if(detBtn){
+    const id = detBtn.dataset.dldetails;
+    dlSelected = dlSelected === id ? '' : id;
+    renderDownloader(true);
     return;
   }
-  const path = e.target.closest('[data-dlcpath]');
-  if(path) copyText(path.dataset.dlcpath, path, '✓ Path copied');
+  const row = e.target.closest('.dl-hist-row');
+  const card = e.target.closest('[data-dlselect]');
+  if(row && card && S && S.downloader){
+    const item = dlHistoryItems(S.downloader.jobs || [], S.downloader.history || [])
+      .find(i => i.id === card.dataset.dlselect);
+    if(item) openHistoryDownloadPopup(item);
+  }
+};
+$('dlhistory').onkeydown = e => {
+  if(e.key !== 'Enter' && e.key !== ' ') return;
+  if(e.target.closest('a, button')) return;
+  const card = e.target.closest('[data-dlselect]');
+  if(card && S && S.downloader){
+    e.preventDefault();
+    const item = dlHistoryItems(S.downloader.jobs || [], S.downloader.history || [])
+      .find(i => i.id === card.dataset.dlselect);
+    if(item) openHistoryDownloadPopup(item);
+  }
+};
+if($('dlmainTabs')) $('dlmainTabs').onclick = e => {
+  const btn = e.target.closest('[data-mtab]');
+  if(btn && !btn.disabled) setDlMainTab(btn.dataset.mtab);
+};
+function dlDownloadText(btn, field, source, shouldRecord){
+  const item = source ? {title: source.title, description: source.description}
+    : dlHistoryItems(S && S.downloader ? S.downloader.jobs || [] : [],
+        S && S.downloader ? S.downloader.history || [] : []).find(i => i.id === dlSelected);
+  const text = item && item[field];
+  if(!text){ toast('Nothing to download yet'); return; }
+  const name = (item.title || 'download') + '-' + field;
+  downloadTextFile(name, text);
+  if(shouldRecord && source) recordDownloaderAsset(field, source);
+  toast((field === 'description' ? 'Description' : 'Title') + ' saved as .txt', true);
+}
+
+$('dlinfo').onclick = e => {
+  const thumbBtn = e.target.closest('.thumb-download-btn');
+  if(thumbBtn && dlInfo){
+    recordDownloaderAsset('thumbnail', dlInfo);
+    return;
+  }
+  const copy = e.target.closest('[data-dlcopy]');
+  if(copy){ dlCopyField(copy, copy.dataset.dlcopy, dlInfo); return; }
+  const btn = e.target.closest('[data-dldownload]');
+  if(btn) dlDownloadText(btn, btn.dataset.dldownload, dlInfo, true);
+};
+
+$('dldetails').onclick = e => {
+  if(e.target.closest('[data-dldetailsclose]')){
+    dlSelected = '';
+    renderDownloader(true);
+    return;
+  }
+  const cancel = e.target.closest('[data-dlcancel]');
+  if(cancel){ dlCancel(cancel.dataset.dlcancel); return; }
+  const dlTextBtn = e.target.closest('[data-dldownload]');
+  if(dlTextBtn){ dlDownloadText(dlTextBtn, dlTextBtn.dataset.dldownload); return; }
+  const copy = e.target.closest('[data-dlcopy]');
+  if(!copy || !S || !S.downloader) return;
+  const item = dlHistoryItems(S.downloader.jobs || [], S.downloader.history || [])
+    .find(i => i.id === dlSelected);
+  if(item) dlCopyField(copy, copy.dataset.dlcopy, item);
+};
+$('dlhistoryfilter').addEventListener('input', () => renderDownloader(true));
+$('dlhistorytabs').onclick = e => {
+  const btn = e.target.closest('[data-hfilter]');
+  if(!btn) return;
+  dlHistFilter = btn.dataset.hfilter;
+  $('dlhistorytabs').querySelectorAll('[data-hfilter]').forEach(b =>
+    b.classList.toggle('active', b === btn));
+  renderDownloader(true);
+};
+$('dlclearhistory').onclick = async () => {
+  if(!confirm('Clear saved link-download history? Active downloads keep running.')) return;
+  const r = await api('/api/downloader/history/clear', {});
+  toast(r.ok ? 'Download history cleared' : (r.error || 'Could not clear history'), !!r.ok);
+  if(r.ok) poll();
 };
 $('dldlchange').onclick = () => {
   if(!S) return;
@@ -1800,5 +2360,8 @@ $('dldlchange').onclick = () => {
 };
 
 renderQualities();
+renderDlInfo();
+setDlMainTab(dlMainTab);
+syncDlMainTabsDisabled();
 applyMode(activeMode, false);
 poll();

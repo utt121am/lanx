@@ -1,5 +1,21 @@
 # Recent Changes
 
+## 2026-12 (Downloader UI polish: tabs, size estimates, thumbnails & popup history)
+- Replaced plain source names with recognisable inline SVG brand badges/logos (YouTube, Facebook, Instagram, TikTok, X, Reddit, SoundCloud, Spotify, Telegram, …) in previews, history rows and details.
+- Separated the main Link Downloader panel into **Details** (first) and **Output format** tabs, disabling both tabs during initial load, link probing, and download start.
+- Added per-quality estimated file size display (`~…`) inside every quality box (`Best`, `144p`–`2160p`, `64`–`320 kbps`) via `probe()` `sizes` estimates.
+- Replaced the small corner thumbnail download icon with a large thumbnail preview and a prominent **Download thumbnail** button below it in both link details and download details, alongside `.txt` download and copy actions for title and description.
+- Recorded all download types (video, audio, thumbnail, title, and description) in persistent History (`POST /api/downloader/history/record`), enriched direct downloads via `--write-info-json`, added `GET /api/downloader/file` (inline playback + attachment download), and opened a preview/download popup when clicking a History record (keeping a separate **Details** toggle on each row).
+- Added explicit boot/probe/loading spinners and thumbnail load indicators, and made button busy states recover cleanly.
+
+## 2026-12 (Downloader workspace, source/details & persistent history)
+- Turned Link Downloader into a two-column workspace: link/format form on the left, a **Download history** rail on the right that lists active and finished jobs together with text and status filters.
+- Selecting a history row opens a detail card showing the source (YouTube / Facebook / Instagram / …), channel, duration, description, thumbnail, format/quality, saved path and errors, with buttons to copy the title, description, link or path and to save the thumbnail as an image.
+- Added probe metadata (`description`, `channel`, `source`) and passed it into download jobs; finished jobs are now written to `state.downloader_history` so history survives restarts. Added `POST /api/downloader/history/clear` (separate from clearing finished jobs).
+- Added `GET /api/downloader/thumbnail` — a same-origin proxy with SSRF/redirect checks, a 4 MB size limit and a 1-hour cache, so thumbnails work without weakening `img-src 'self'` CSP.
+- Fixed downloader edge cases: probing without yt-dlp now gives an actionable error, MP3 "Best" uses yt-dlp's best-quality selector, and cancel state can no longer be overwritten by late progress output.
+- Verification: `py_compile`, `node --check`, and 22 unit/integration tests pass.
+
 ## 2026-12 (Layout, Search/Filter, Pin & Tags, Autostart, Bulk Download & Folder Persistence)
 
 ### Search, file-type filter & layout alignment
