@@ -148,7 +148,7 @@ class TestLanXSecurityAndMesh(unittest.TestCase):
         self.assertIn(b'<script src="/app.js"></script>', html_bytes)
         self.assertIn(b'data-mode="calculator"', html_bytes)
         self.assertIn(b'id="mode-calculator"', html_bytes)
-        for field_id in (b'id="ciamount"', b'id="cirate"', b'id="ciduration"', b'id="ciunits"', b'id="cicsv"'):
+        for field_id in (b'id="ciamount"', b'id="cirate"', b'id="ciduration"', b'id="ciunits"', b'id="cicsv"', b'id="cimilestones"'):
             self.assertIn(field_id, html_bytes)
 
         st_css, hdrs_css, css_bytes = http_req(self.state_a.port, "GET", "/style.css")

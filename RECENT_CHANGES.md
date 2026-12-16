@@ -2,8 +2,8 @@
 
 ## 2026-12 (Compound Interest Calculator mode with interactive SVG graph)
 - Added a **Calculator** mode to the header switcher (`#modeswitch`: **LAN P2P** / **Downloader** / **Calculator**), persisted in `localStorage` (`lanx-mode`) and accessible on both host and client sessions.
-- Built a focused Compound Interest Calculator (`#mode-calculator`) taking **Amount (Principal)** (with live thousand-separator comma formatting and cursor preservation), **Rate (% per year)**, and **Duration** in **Days / Months / Years** (`A = P × (1 + r / 100)^t`, `1 year = 12 months = 365 days`).
-- Added a live **Analysis & Growth** panel featuring maturity hero card & growth multiple badge, 4 KPI cards, Principal vs. Interest split bar, an interactive zero-dependency SVG **Growth Projection** graph (**Curve** area chart with hover/touch crosshair + **Bars** stacked chart), period-by-period schedule table, **Copy result**, and **CSV** export.
+- Built a focused Compound Interest Calculator (`#mode-calculator`) taking **Amount (Principal)** (color-coded as Principal with live thousand-separator comma formatting, cursor preservation, and clickable color-coded milestone highlights for **30 days**, **365 days**, **1.5 years**, **2 years**, **5 years**, and **Final**), **Rate (% per year)**, and **Duration** in **Days / Months / Years** (`A = P × (1 + r / 100)^t`, `1 year = 12 months = 365 days`).
+- Structured the results panel top-to-bottom as **Period Breakdown** table (with color-coded milestone & **Final** rows) → interactive zero-dependency SVG **Growth Projection** graph (smooth Bezier **Curve** with milestone pins, `Final` value callout, glow filter, and hover/touch crosshair + stacked **Bars** view) → **Summary & Analysis** (maturity hero card, growth multiple, 4 KPI cards, and Principal vs. Interest split bar) at the bottom, plus **Copy result** and **CSV** export.
 - Verification: `py_compile`, `node --check`, and 23 unit/integration tests pass.
 
 ## 2026-12 (Downloader UI polish: tabs, size estimates, thumbnails & popup history)

@@ -124,8 +124,8 @@ No login/unlock is required to use the local UI.
 
 ### 7. Compound Interest Calculator mode
 1. Click **Calculator** in the header switcher to open the Compound Interest Calculator (available on both host and connected phone/browser sessions).
-2. Enter **Amount (Principal)** (auto-formatted with thousand-separator commas while typing), **Rate (% per year)**, and **Duration** in **Days**, **Months**, or **Years** (`A = P × (1 + r / 100)^t`, `1 year = 12 months = 365 days`).
-3. Inspect live **Total Maturity Amount**, **Compound Interest**, growth multiple, Principal vs. Interest split, interactive **Curve** / **Bars** SVG growth chart (hover or tap points for period values), and the period-by-period breakdown table—with one-click **Copy result** and **CSV** export.
+2. Enter **Amount (Principal)** (color-coded as Principal with live thousand-separator comma formatting and quick color-coded milestone highlights for **30 days**, **365 days**, **1.5 years**, **2 years**, **5 years**, and **Final**), **Rate (% per year)**, and **Duration** in **Days**, **Months**, or **Years** (`A = P × (1 + r / 100)^t`, `1 year = 12 months = 365 days`).
+3. Review results top-to-bottom: **Period Breakdown** table (with color-coded milestone & **Final** rows) first, followed by the interactive **Curve** / **Bars** SVG **Growth Projection** chart (with milestone pins, `Final` value callout, and hover/touch readout), and **Summary & Analysis** (Total Maturity Amount, Compound Interest, growth multiple, and Principal vs. Interest split) at the bottom—with one-click **Copy result** and **CSV** export.
 
 Notes: only public `http(s)` links are accepted — private/loopback/LAN addresses are rejected to prevent local-network probing. LanX passes the URL to `yt-dlp` as a single argument with config files ignored. Downloading content may be subject to the source site's terms of use; only download material you are allowed to save. Site support and available qualities depend on the installed `yt-dlp` version (some sites may require additional JS runtime or login cookies).
 

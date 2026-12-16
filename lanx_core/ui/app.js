@@ -2436,6 +2436,7 @@ function ciBuildSchedule(principal, rate, duration, unit){
     const labelNum = Number.isInteger(pt) ? String(pt) : pt.toFixed(2).replace(/\.?0+$/, '');
     rows.push({
       label: labelNum + ' ' + ciUnitLabel(stepUnit, Number(labelNum)),
+      years: yrs,
       startBalance: prevBalance,
       periodInterest,
       cumInterest,
@@ -2459,31 +2460,78 @@ function ciSamplePoints(points, limit){
   return out;
 }
 
+const CI_TONE_HEX = {
+  sky: '#38bdf8',
+  teal: '#14b8a6',
+  amber: '#f59e0b',
+  violet: '#a855f7',
+  green: '#22c55e',
+  final: '#10b981',
+};
+
 function ciReadoutHtml(pt){
-  return '<span><b>' + esc(pt.label) + '</b></span>' +
-    '<span>Principal: <b>' + esc(ciFmtNum(pt.principal)) + '</b></span>' +
+  return '<span class="calc-readout-period">' + esc(pt.label) + '</span>' +
+    '<span>Principal: <span class="prin">' + esc(ciFmtNum(pt.principal)) + '</span></span>' +
     '<span>Interest: <span class="pos">+' + esc(ciFmtNum(pt.cumInterest)) + '</span></span>' +
     '<span>Total: <b>' + esc(ciFmtNum(pt.balance)) + '</b></span>';
+}
+
+function ciSmoothPath(pts){
+  if(!pts.length) return '';
+  if(pts.length === 1) return 'M' + pts[0].x.toFixed(1) + ',' + pts[0].y.toFixed(1);
+  if(pts.length === 2){
+    return 'M' + pts[0].x.toFixed(1) + ',' + pts[0].y.toFixed(1) +
+      ' L' + pts[1].x.toFixed(1) + ',' + pts[1].y.toFixed(1);
+  }
+  // Catmull-Rom converted to cubic Bezier with Y clamped inside segment bounds (no overshoot).
+  let d = 'M' + pts[0].x.toFixed(1) + ',' + pts[0].y.toFixed(1);
+  for(let i = 0; i < pts.length - 1; i++){
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+    const minY = Math.min(p1.y, p2.y);
+    const maxY = Math.max(p1.y, p2.y);
+    const cp1x = p1.x + (p2.x - p0.x) / 6;
+    const cp1y = Math.max(minY, Math.min(maxY, p1.y + (p2.y - p0.y) / 6));
+    const cp2x = p2.x - (p3.x - p1.x) / 6;
+    const cp2y = Math.max(minY, Math.min(maxY, p2.y - (p3.y - p1.y) / 6));
+    d += ' C' + cp1x.toFixed(1) + ',' + cp1y.toFixed(1) +
+      ' ' + cp2x.toFixed(1) + ',' + cp2y.toFixed(1) +
+      ' ' + p2.x.toFixed(1) + ',' + p2.y.toFixed(1);
+  }
+  return d;
 }
 
 function ciRenderChartSvg(principal, total, schedule){
   const rawPoints = [{
     label: 'Start',
+    years: 0,
     principal,
     cumInterest: 0,
     balance: principal,
-  }].concat(schedule.map(r => ({
+    ms: null,
+  }].concat(schedule.map((r, idx) => ({
     label: r.label,
+    years: r.years,
     principal,
     cumInterest: r.cumInterest,
     balance: r.balance,
+    ms: ciRowMilestone(r, idx === schedule.length - 1),
   })));
   if(rawPoints.length === 1){
-    rawPoints.push({label: 'End', principal, cumInterest: total - principal, balance: total});
+    rawPoints.push({
+      label: 'Final',
+      years: 0,
+      principal,
+      cumInterest: total - principal,
+      balance: total,
+      ms: {tone: 'final', tag: 'Final'},
+    });
   }
 
-  const W = 640, H = 240;
-  const padL = 56, padR = 16, padT = 16, padB = 30;
+  const W = 640, H = 264;
+  const padL = 62, padR = 24, padT = 28, padB = 34;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
   const maxVal = Math.max(total, principal, 1);
@@ -2493,10 +2541,11 @@ function ciRenderChartSvg(principal, total, schedule){
   for(let i = 0; i <= 4; i++){
     const val = (maxVal * i) / 4;
     const y = yScale(val);
+    const cls = i === 0 ? 'calc-axis-base' : 'calc-grid-line';
     gridLines.push(
-      '<line class="calc-grid-line" x1="' + padL + '" y1="' + y.toFixed(1) +
+      '<line class="' + cls + '" x1="' + padL + '" y1="' + y.toFixed(1) +
       '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '"/>' +
-      '<text class="calc-axis-text" x="' + (padL - 8) + '" y="' + (y + 3.5).toFixed(1) +
+      '<text class="calc-axis-text" x="' + (padL - 9) + '" y="' + (y + 3.5).toFixed(1) +
       '" text-anchor="end">' + esc(ciFmtCompact(val)) + '</text>'
     );
   }
@@ -2508,7 +2557,7 @@ function ciRenderChartSvg(principal, total, schedule){
     chartPts = ciSamplePoints(rawPoints.slice(1), 24);
     const n = Math.max(1, chartPts.length);
     const slotW = plotW / n;
-    const barW = Math.max(4, Math.min(28, slotW * 0.64));
+    const barW = Math.max(5, Math.min(30, slotW * 0.64));
     const baseY = yScale(0);
     const labelStep = Math.max(1, Math.ceil(n / 6));
     const bars = chartPts.map((pt, idx) => {
@@ -2518,19 +2567,27 @@ function ciRenderChartSvg(principal, total, schedule){
       const yPrin = yScale(pt.principal);
       const hPrin = Math.max(0, baseY - yPrin);
       const hInt = Math.max(0, yPrin - yTotal);
-      const activeCls = idx === chartPts.length - 1 ? ' active' : '';
-      const xLabel = (idx === 0 || idx === chartPts.length - 1 || idx % labelStep === 0)
-        ? '<text class="calc-axis-text" x="' + cx.toFixed(1) + '" y="' + (H - 8) +
+      const isLast = idx === chartPts.length - 1;
+      const activeCls = isLast ? ' active' : '';
+      const xLabel = (idx === 0 || isLast || idx % labelStep === 0)
+        ? '<text class="calc-axis-text" x="' + cx.toFixed(1) + '" y="' + (H - 10) +
           '" text-anchor="middle">' + esc(pt.label) + '</text>'
+        : '';
+      const topLabel = isLast
+        ? '<text class="calc-final-pill-text" x="' + Math.min(W - padR, cx).toFixed(1) + '" y="' +
+          Math.max(14, yTotal - 7).toFixed(1) + '" text-anchor="middle">' +
+          esc(ciFmtCompact(pt.balance)) + '</text>'
         : '';
       return '<g class="calc-bar-group' + activeCls + '" data-cibar="' + idx + '">' +
         '<rect x="' + (cx - slotW / 2).toFixed(1) + '" y="' + padT + '" width="' + slotW.toFixed(1) +
         '" height="' + plotH + '" fill="transparent"/>' +
+        '<rect x="' + x.toFixed(1) + '" y="' + padT + '" width="' + barW.toFixed(1) +
+        '" height="' + plotH + '" rx="4" fill="var(--line)" opacity="0.16"/>' +
         '<rect class="calc-bar-p" x="' + x.toFixed(1) + '" y="' + yPrin.toFixed(1) +
-        '" width="' + barW.toFixed(1) + '" height="' + hPrin.toFixed(1) + '" fill="var(--accent)" opacity="0.88"/>' +
+        '" width="' + barW.toFixed(1) + '" height="' + hPrin.toFixed(1) + '" rx="2" fill="var(--accent)" opacity="0.9"/>' +
         '<rect class="calc-bar-i" x="' + x.toFixed(1) + '" y="' + yTotal.toFixed(1) +
-        '" width="' + barW.toFixed(1) + '" height="' + hInt.toFixed(1) + '" rx="3" fill="var(--ok)"/>' +
-        xLabel +
+        '" width="' + barW.toFixed(1) + '" height="' + hInt.toFixed(1) + '" rx="4" fill="var(--ok)"/>' +
+        topLabel + xLabel +
         '</g>';
     }).join('');
     bodySvg = bars;
@@ -2543,7 +2600,7 @@ function ciRenderChartSvg(principal, total, schedule){
       return {x, yT, yP, pt};
     });
     const baseY = yScale(0);
-    const totalLine = coords.map((c, i) => (i === 0 ? 'M' : 'L') + c.x.toFixed(1) + ',' + c.yT.toFixed(1)).join(' ');
+    const totalLine = ciSmoothPath(coords.map(c => ({x: c.x, y: c.yT})));
     const prinLine = coords.map((c, i) => (i === 0 ? 'M' : 'L') + c.x.toFixed(1) + ',' + c.yP.toFixed(1)).join(' ');
     const areaPath = totalLine +
       ' L' + coords[coords.length - 1].x.toFixed(1) + ',' + baseY.toFixed(1) +
@@ -2556,38 +2613,60 @@ function ciRenderChartSvg(principal, total, schedule){
     const xLabels = coords.map((c, idx) => {
       if(idx !== 0 && idx !== n - 1 && idx % labelStep !== 0) return '';
       const anchor = idx === 0 ? 'start' : (idx === n - 1 ? 'end' : 'middle');
-      return '<text class="calc-axis-text" x="' + c.x.toFixed(1) + '" y="' + (H - 8) +
+      return '<text class="calc-axis-text" x="' + c.x.toFixed(1) + '" y="' + (H - 10) +
         '" text-anchor="' + anchor + '">' + esc(c.pt.label) + '</text>';
     }).join('');
 
+    const msPins = coords.map((c, idx) => {
+      if(idx === 0 || !c.pt.ms) return '';
+      const color = CI_TONE_HEX[c.pt.ms.tone] || 'var(--ok)';
+      return '<line class="calc-ms-pin-line" x1="' + c.x.toFixed(1) + '" y1="' + c.yT.toFixed(1) +
+        '" x2="' + c.x.toFixed(1) + '" y2="' + baseY.toFixed(1) + '" stroke="' + color + '"/>' +
+        '<circle cx="' + c.x.toFixed(1) + '" cy="' + c.yT.toFixed(1) + '" r="4" fill="' + color +
+        '" stroke="var(--panel2)" stroke-width="1.5"/>';
+    }).join('');
+
     const last = coords[coords.length - 1];
-    const dots = coords.length <= 30 ? coords.map(c =>
-      '<circle cx="' + c.x.toFixed(1) + '" cy="' + c.yT.toFixed(1) + '" r="2.6" fill="var(--ok)"/>'
-    ).join('') : '';
+    const finalLabel = 'Final: ' + ciFmtCompact(last.pt.balance);
+    const pillW = Math.max(66, finalLabel.length * 6.5 + 14);
+    const pillX = Math.max(padL, last.x - pillW - 4);
+    const pillY = Math.max(4, last.yT - 24);
+    const finalPill =
+      '<g>' +
+        '<rect class="calc-final-pill-bg" x="' + pillX.toFixed(1) + '" y="' + pillY.toFixed(1) +
+          '" width="' + pillW.toFixed(1) + '" height="18" rx="9"/>' +
+        '<text class="calc-final-pill-text" x="' + (pillX + pillW / 2).toFixed(1) + '" y="' +
+          (pillY + 12.5).toFixed(1) + '" text-anchor="middle">' + esc(finalLabel) + '</text>' +
+      '</g>';
 
     bodySvg =
       '<defs>' +
         '<linearGradient id="ciGradTotal" x1="0" y1="0" x2="0" y2="1">' +
-          '<stop offset="0%" stop-color="var(--ok)" stop-opacity="0.34"/>' +
-          '<stop offset="100%" stop-color="var(--ok)" stop-opacity="0.03"/>' +
+          '<stop offset="0%" stop-color="var(--ok)" stop-opacity="0.38"/>' +
+          '<stop offset="75%" stop-color="var(--ok)" stop-opacity="0.09"/>' +
+          '<stop offset="100%" stop-color="var(--ok)" stop-opacity="0.01"/>' +
         '</linearGradient>' +
         '<linearGradient id="ciGradPrin" x1="0" y1="0" x2="0" y2="1">' +
           '<stop offset="0%" stop-color="var(--accent)" stop-opacity="0.22"/>' +
-          '<stop offset="100%" stop-color="var(--accent)" stop-opacity="0.04"/>' +
+          '<stop offset="100%" stop-color="var(--accent)" stop-opacity="0.03"/>' +
         '</linearGradient>' +
+        '<filter id="ciCurveGlow" x="-10%" y="-20%" width="120%" height="140%">' +
+          '<feDropShadow dx="0" dy="2" stdDeviation="2.2" flood-color="#22c55e" flood-opacity="0.35"/>' +
+        '</filter>' +
       '</defs>' +
       '<path d="' + areaPath + '" fill="url(#ciGradTotal)"/>' +
       '<path d="' + prinAreaPath + '" fill="url(#ciGradPrin)"/>' +
       '<path class="calc-line-principal" d="' + prinLine + '"/>' +
-      '<path class="calc-line-total" d="' + totalLine + '"/>' +
-      dots +
+      '<path class="calc-line-total" filter="url(#ciCurveGlow)" d="' + totalLine + '"/>' +
+      msPins +
       xLabels +
+      finalPill +
       '<line id="cihoverline" class="calc-hover-line" x1="' + last.x.toFixed(1) + '" y1="' + padT +
         '" x2="' + last.x.toFixed(1) + '" y2="' + baseY.toFixed(1) + '"/>' +
       '<circle id="cihoverring" cx="' + last.x.toFixed(1) + '" cy="' + last.yT.toFixed(1) +
-        '" r="7" fill="var(--ok)" opacity="0.22"/>' +
+        '" r="8" fill="var(--ok)" opacity="0.22"/>' +
       '<circle id="cihoverdot" cx="' + last.x.toFixed(1) + '" cy="' + last.yT.toFixed(1) +
-        '" r="4" fill="var(--ok)" stroke="var(--panel2)" stroke-width="2"/>' +
+        '" r="4.5" fill="var(--ok)" stroke="var(--panel2)" stroke-width="2"/>' +
       '<rect id="cihoverzone" x="' + padL + '" y="' + padT + '" width="' + plotW +
         '" height="' + plotH + '" fill="transparent" style="cursor:crosshair"/>';
   }
@@ -2737,6 +2816,71 @@ function ciParseAmount(raw){
   return Number(clean);
 }
 
+const CI_MILESTONES = [
+  {dur: 30, unit: 'day', label: '30 days', tag: '30d', tone: 'sky'},
+  {dur: 365, unit: 'day', label: '365 days', tag: '365d / 1 yr', tone: 'teal'},
+  {dur: 1.5, unit: 'year', label: '1.5 years', tag: '1.5 yr', tone: 'amber'},
+  {dur: 2, unit: 'year', label: '2 years', tag: '2 yr', tone: 'violet'},
+  {dur: 5, unit: 'year', label: '5 years', tag: '5 yr', tone: 'green'},
+];
+
+function ciRowMilestone(row, isLast){
+  let matched = null;
+  if(row && Number.isFinite(row.years)){
+    for(const m of CI_MILESTONES){
+      const mYears = ciDurationToYears(m.dur, m.unit);
+      if(Math.abs(row.years - mYears) < 1e-4){
+        matched = m;
+        break;
+      }
+    }
+  }
+  if(isLast){
+    return {tone: 'final', tag: matched ? (matched.tag + ' · Final') : 'Final'};
+  }
+  return matched ? {tone: matched.tone, tag: matched.tag} : null;
+}
+
+function ciRenderMilestones(principal, rate, duration, unit){
+  const box = $('cimilestones');
+  if(!box) return;
+  if(!Number.isFinite(principal) || !Number.isFinite(rate) || principal < 0 || rate < 0){
+    box.innerHTML = '';
+    box.style.display = 'none';
+    return;
+  }
+  box.style.display = '';
+  const hasDur = Number.isFinite(duration) && duration >= 0;
+  const curYears = hasDur ? ciDurationToYears(duration, unit) : -1;
+  const cards = CI_MILESTONES.map(m => {
+    const yrs = ciDurationToYears(m.dur, m.unit);
+    const val = principal * Math.pow(1 + rate / 100, yrs);
+    const gain = Number.isFinite(val) ? (val - principal) : NaN;
+    const isExact = (duration === m.dur && unit === m.unit) ||
+      (curYears >= 0 && Math.abs(curYears - yrs) < 1e-4);
+    return '<button type="button" class="calc-ms-card tone-' + m.tone + (isExact ? ' active' : '') +
+      '" data-ms-dur="' + m.dur + '" data-ms-unit="' + m.unit + '" title="Apply ' + esc(m.label) + '">' +
+      '<span class="calc-ms-top"><i class="calc-ms-dot"></i>' + esc(m.label) + '</span>' +
+      '<span class="calc-ms-val">' + esc(ciFmtNum(val)) + '</span>' +
+      '<span class="calc-ms-gain">' + (Number.isFinite(gain) ? '+' + esc(ciFmtCompact(gain)) : '—') + '</span>' +
+      '</button>';
+  });
+  if(hasDur){
+    const finalVal = principal * Math.pow(1 + rate / 100, curYears);
+    const finalGain = Number.isFinite(finalVal) ? (finalVal - principal) : NaN;
+    const durLabel = duration + ' ' + ciUnitLabel(unit, duration);
+    cards.push(
+      '<button type="button" class="calc-ms-card tone-final active" data-ms-dur="' + esc(String(duration)) +
+      '" data-ms-unit="' + esc(unit) + '" title="Current final duration: ' + esc(durLabel) + '">' +
+      '<span class="calc-ms-top"><i class="calc-ms-dot"></i>Final (' + esc(durLabel) + ')</span>' +
+      '<span class="calc-ms-val">' + esc(ciFmtNum(finalVal)) + '</span>' +
+      '<span class="calc-ms-gain">' + (Number.isFinite(finalGain) ? '+' + esc(ciFmtCompact(finalGain)) : '—') + '</span>' +
+      '</button>'
+    );
+  }
+  box.innerHTML = cards.join('');
+}
+
 function renderCalculator(){
   const amountEl = $('ciamount'), rateEl = $('cirate'), durEl = $('ciduration');
   const box = $('ciresult'), badge = $('cibadge'), sub = $('cisubtitle');
@@ -2753,6 +2897,11 @@ function renderCalculator(){
   const rawAmt = amountEl.value.trim();
   const rawRate = rateEl.value.trim();
   const rawDur = durEl.value.trim();
+  const principalParsed = (rawAmt && rawAmt !== '.') ? ciParseAmount(rawAmt) : NaN;
+  const rateParsed = rawRate ? Number(rawRate) : NaN;
+  const durParsed = rawDur ? Number(rawDur) : NaN;
+  ciRenderMilestones(principalParsed, rateParsed, durParsed, ciUnit);
+
   if(!rawAmt || rawAmt === '.' || !rawRate || !rawDur){
     ciLastSummary = '';
     ciLastData = null;
@@ -2763,9 +2912,9 @@ function renderCalculator(){
     return;
   }
 
-  const principal = ciParseAmount(rawAmt);
-  const rate = Number(rawRate);
-  const duration = Number(rawDur);
+  const principal = principalParsed;
+  const rate = rateParsed;
+  const duration = durParsed;
 
   if(!Number.isFinite(principal) || !Number.isFinite(rate) || !Number.isFinite(duration) ||
       principal < 0 || rate < 0 || duration < 0){
@@ -2813,31 +2962,30 @@ function renderCalculator(){
   if($('cicsv')) $('cicsv').disabled = !schedule.length;
 
   const chart = ciRenderChartSvg(principal, total, schedule);
-  const tableHtml = schedule.length ? (
-    '<div class="calc-table-wrap"><table class="calc-table">' +
-    '<thead><tr><th>Period</th><th>Starting</th><th>Period Interest</th><th>Total Interest</th><th>Balance</th></tr></thead>' +
-    '<tbody>' + schedule.map(r =>
-      '<tr><td>' + esc(r.label) + '</td><td>' + esc(ciFmtNum(r.startBalance)) +
-      '</td><td>+' + esc(ciFmtNum(r.periodInterest)) +
-      '</td><td>+' + esc(ciFmtNum(r.cumInterest)) + '</td><td><b>' + esc(ciFmtNum(r.balance)) + '</b></td></tr>'
-    ).join('') + '</tbody></table></div>'
-  ) : '';
-
-  box.innerHTML =
-    '<div class="calc-hero">' +
-      '<div class="calc-hero-top">' +
-        '<div class="calc-hero-label">Total Maturity Amount</div>' +
-        '<span class="calc-mult-pill">' + esc(multiple.toFixed(2)) + '×</span>' +
+  const tableHtml =
+    '<div class="calc-section-card">' +
+      '<div class="calc-section-head">' +
+        '<div><b>Period Breakdown</b> <span class="calc-section-sub">· ' + esc(String(schedule.length)) + ' ' +
+          (schedule.length === 1 ? 'period' : 'periods') + '</span></div>' +
+        '<span class="badge selected">' + esc(durText) + '</span>' +
       '</div>' +
-      '<div class="calc-hero-value">' + esc(ciFmtNum(total)) + '</div>' +
-      '<div class="calc-hero-sub">+' + esc(ciFmtNum(interest)) + ' interest (+' + esc(growthPct.toFixed(2)) + '% total return)</div>' +
-    '</div>' +
-    '<div class="calc-stats">' +
-      '<div class="calc-stat"><small>Principal</small><b>' + esc(ciFmtNum(principal)) + '</b></div>' +
-      '<div class="calc-stat accent"><small>Compound Interest</small><b>' + esc(ciFmtNum(interest)) + '</b></div>' +
-      '<div class="calc-stat"><small>Rate / Year</small><b>' + esc(String(rate)) + '%</b></div>' +
-      '<div class="calc-stat"><small>Duration</small><b>' + esc(durText) + '</b></div>' +
-    '</div>' +
+      (schedule.length ? (
+        '<div class="calc-table-wrap"><table class="calc-table">' +
+        '<thead><tr><th>Period</th><th>Starting</th><th>Period Interest</th><th>Total Interest</th><th>Balance</th></tr></thead>' +
+        '<tbody>' + schedule.map((r, idx) => {
+          const ms = ciRowMilestone(r, idx === schedule.length - 1);
+          const rowCls = ms ? (' class="calc-row-ms tone-' + ms.tone + '"') : '';
+          const pill = ms ? ('<span class="calc-ms-pill tone-' + ms.tone + '">' + esc(ms.tag) + '</span>') : '';
+          return '<tr' + rowCls + '><td>' + esc(r.label) + pill + '</td>' +
+            '<td class="calc-td-start">' + esc(ciFmtNum(r.startBalance)) + '</td>' +
+            '<td class="calc-td-int">+' + esc(ciFmtNum(r.periodInterest)) + '</td>' +
+            '<td class="calc-td-int">+' + esc(ciFmtNum(r.cumInterest)) + '</td>' +
+            '<td><b>' + esc(ciFmtNum(r.balance)) + '</b></td></tr>';
+        }).join('') + '</tbody></table></div>'
+      ) : '<div class="empty">Duration is 0 — no growth periods yet.</div>') +
+    '</div>';
+
+  const chartHtml =
     '<div class="calc-chart-card">' +
       '<div class="calc-chart-head">' +
         '<div class="calc-chart-title">' +
@@ -2854,18 +3002,42 @@ function renderCalculator(){
       '</div>' +
       '<div class="calc-readout" id="cichartreadout">' + ciReadoutHtml(chart.lastPoint) + '</div>' +
       '<div class="calc-chart-wrap" id="cichartwrap">' + chart.svg + '</div>' +
-    '</div>' +
-    '<div class="calc-split">' +
-      '<div class="calc-split-head">' +
-        '<span><i class="calc-dot principal"></i>Principal: ' + esc(principalPct.toFixed(1)) + '%</span>' +
-        '<span><i class="calc-dot interest"></i>Interest: ' + esc(interestPct.toFixed(1)) + '%</span>' +
+    '</div>';
+
+  const analysisHtml =
+    '<div class="calc-section-card" style="margin-bottom:0">' +
+      '<div class="calc-section-head">' +
+        '<b>Summary &amp; Analysis</b>' +
+        '<span class="calc-section-sub">' + esc(yearsLabel) + ' yr' + (years === 1 ? '' : 's') + ' @ ' + esc(String(rate)) + '% / year</span>' +
       '</div>' +
-      '<div class="calc-split-bar">' +
-        '<div class="calc-split-principal" style="width:' + principalPct.toFixed(2) + '%"></div>' +
-        '<div class="calc-split-interest" style="width:' + interestPct.toFixed(2) + '%"></div>' +
+      '<div class="calc-hero">' +
+        '<div class="calc-hero-top">' +
+          '<div class="calc-hero-label">Total Maturity Amount (Final)</div>' +
+          '<span class="calc-mult-pill">' + esc(multiple.toFixed(2)) + '×</span>' +
+        '</div>' +
+        '<div class="calc-hero-value">' + esc(ciFmtNum(total)) + '</div>' +
+        '<div class="calc-hero-sub">+' + esc(ciFmtNum(interest)) + ' interest (+' + esc(growthPct.toFixed(2)) + '% total return)</div>' +
       '</div>' +
-    '</div>' +
-    tableHtml;
+      '<div class="calc-stats">' +
+        '<div class="calc-stat principal"><small>Principal</small><b>' + esc(ciFmtNum(principal)) + '</b></div>' +
+        '<div class="calc-stat accent"><small>Compound Interest</small><b>' + esc(ciFmtNum(interest)) + '</b></div>' +
+        '<div class="calc-stat"><small>Rate / Year</small><b>' + esc(String(rate)) + '%</b></div>' +
+        '<div class="calc-stat"><small>Duration</small><b>' + esc(durText) + '</b></div>' +
+      '</div>' +
+      '<div class="calc-split">' +
+        '<div class="calc-split-head">' +
+          '<span><i class="calc-dot principal"></i>Principal: ' + esc(principalPct.toFixed(1)) + '%</span>' +
+          '<span><i class="calc-dot interest"></i>Interest: ' + esc(interestPct.toFixed(1)) + '%</span>' +
+        '</div>' +
+        '<div class="calc-split-bar">' +
+          '<div class="calc-split-principal" style="width:' + principalPct.toFixed(2) + '%"></div>' +
+          '<div class="calc-split-interest" style="width:' + interestPct.toFixed(2) + '%"></div>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
+  // Period table first, Growth Projection chart second, Analysis at the bottom.
+  box.innerHTML = tableHtml + chartHtml + analysisHtml;
 
   const chartTabs = $('cicharttabs');
   if(chartTabs){
@@ -2880,6 +3052,14 @@ function renderCalculator(){
 }
 
 if($('cicsv')) $('cicsv').onclick = ciExportCsv;
+
+if($('cimilestones')) $('cimilestones').onclick = e => {
+  const btn = e.target.closest('[data-ms-dur]');
+  if(!btn) return;
+  if($('ciduration')) $('ciduration').value = btn.dataset.msDur;
+  ciUnit = btn.dataset.msUnit || 'year';
+  renderCalculator();
+};
 
 if($('ciunits')) $('ciunits').onclick = e => {
   const btn = e.target.closest('[data-ciunit]');
