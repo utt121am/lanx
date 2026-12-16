@@ -2986,7 +2986,7 @@ function renderCalculator(){
     '</div>';
 
   const chartHtml =
-    '<div class="calc-chart-card">' +
+    '<div class="calc-chart-card" style="margin-bottom:0">' +
       '<div class="calc-chart-head">' +
         '<div class="calc-chart-title">' +
           '<b>Growth Projection</b>' +
@@ -3005,7 +3005,7 @@ function renderCalculator(){
     '</div>';
 
   const analysisHtml =
-    '<div class="calc-section-card" style="margin-bottom:0">' +
+    '<div class="calc-section-card">' +
       '<div class="calc-section-head">' +
         '<b>Summary &amp; Analysis</b>' +
         '<span class="calc-section-sub">' + esc(yearsLabel) + ' yr' + (years === 1 ? '' : 's') + ' @ ' + esc(String(rate)) + '% / year</span>' +
@@ -3036,8 +3036,8 @@ function renderCalculator(){
       '</div>' +
     '</div>';
 
-  // Period table first, Growth Projection chart second, Analysis at the bottom.
-  box.innerHTML = tableHtml + chartHtml + analysisHtml;
+  // Summary & Analysis on top, Period Breakdown in the middle, Growth Projection at the bottom.
+  box.innerHTML = analysisHtml + tableHtml + chartHtml;
 
   const chartTabs = $('cicharttabs');
   if(chartTabs){
